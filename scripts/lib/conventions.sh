@@ -213,7 +213,8 @@ conv_has_codeql_workflow() {
 # unless a workflow calls the shared Scorecard workflow, else ok.
 conv_scan_verdict() {
     if [ "$1" != public ]; then echo n/a
-    elif [ "$2" != configured ]; then echo "OFF(codeql)"
+    # An advanced-setup CodeQL workflow counts: adopt leaves those alone.
+    elif [ "$2" != configured ] && ! conv_has_codeql_workflow <<< "$3"; then echo "OFF(codeql)"
     elif ! conv_calls scorecard "${4:-}" <<< "$3"; then echo "MISSING(scorecard)"
     else echo ok; fi
 }

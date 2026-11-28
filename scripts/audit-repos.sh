@@ -139,8 +139,15 @@ check_repo() {
 
     local rules secrets vulnrep scan
     if [ "$vis" = public ]; then
+        # The lint check is named after the job that calls lint-review, as
+        # adopt names it; with no caller, the conventional name.
+        local -a lint_checks=() lj=()
+        local j
+        mapfile -t lj < <(conv_caller_jobs lint $self <<< "$workflows")
+        for j in "${lj[@]}"; do lint_checks+=("$j / $CONV_JOB_LINT"); done
+        [ "${#lint_checks[@]}" -gt 0 ] || lint_checks=("$CONV_CHECK_LINT")
         rules=$( { gh api "repos/$full/rules/branches/$branch" 2>/dev/null || echo '[]'; } |
-            conv_rules_verdict "$CONV_CHECK_LINT")
+            conv_rules_verdict "${lint_checks[@]}")
         if [ "$ss" = enabled ] && [ "$pp" = enabled ]; then secrets=ok; else secrets=OFF; fi
         vulnrep=$(conv_vulnrep_verdict "$vis" \
             "$(gh api "repos/$full/private-vulnerability-reporting" --jq .enabled 2>/dev/null || echo false)")

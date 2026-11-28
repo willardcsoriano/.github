@@ -141,6 +141,9 @@ check "scan: private" n/a "$(conv_scan_verdict private not-configured "")"
 check "scan: codeql off" "OFF(codeql)" "$(conv_scan_verdict public not-configured "$scwf")"
 check "scan: no scorecard" "MISSING(scorecard)" "$(conv_scan_verdict public configured "")"
 check "scan: ok" ok "$(conv_scan_verdict public configured "$scwf")"
+check "scan: advanced CodeQL workflow counts" ok "$(conv_scan_verdict public not-configured "$scwf
+    steps:
+      - uses: github/codeql-action/analyze@abc123")"
 check "vulnrep: private" n/a "$(conv_vulnrep_verdict private false)"
 check "vulnrep: off" OFF "$(conv_vulnrep_verdict public false)"
 check "vulnrep: unknown is off" OFF "$(conv_vulnrep_verdict public "")"
