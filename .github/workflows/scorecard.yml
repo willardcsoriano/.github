@@ -1,0 +1,20 @@
+name: Scorecard
+
+# This repo's own Scorecard run, through the shared workflow it publishes.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 4 * * 1"
+
+permissions: read-all
+
+jobs:
+  scorecard:
+    uses: ./.github/workflows/scorecard-analysis.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+      id-token: write

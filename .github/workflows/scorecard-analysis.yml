@@ -1,0 +1,63 @@
+name: Scorecard analysis (reusable)
+
+# OpenSSF Scorecard: a weekly standing audit of the calling repo's supply-chain
+# posture (branch protection, token permissions, pinned dependencies and so
+# on). Results go to the repo's code-scanning alerts and the public Scorecard
+# API; nothing gates a merge. Free on public repos only: on private repos it
+# needs GitHub Advanced Security, so callers are public repos.
+#
+# Scorecard's API rejects results from a workflow that breaks its rules
+# (README "Workflow Restrictions", v2.6.0): no top-level env or defaults, no
+# workflow-level write permissions, only this job holds id-token: write, no
+# job-level env, no run steps. Keep this file and its callers that way.
+#
+# Caller (.github/workflows/scorecard.yml):
+#
+#   on:
+#     push:
+#       branches: [main]
+#     schedule:
+#       - cron: "27 4 * * 1"
+#   permissions: read-all
+#   jobs:
+#     scorecard:
+#       uses: willardcsoriano/.github/.github/workflows/scorecard-analysis.yml@v1.2.0
+#       permissions:
+#         contents: read
+#         actions: read
+#         security-events: write
+#         id-token: write
+
+on:
+  workflow_call:
+
+permissions: read-all
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write  # upload the SARIF to code scanning
+      id-token: write         # sign the results published to the Scorecard API
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results.sarif
