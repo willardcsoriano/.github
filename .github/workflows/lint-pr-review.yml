@@ -1,8 +1,8 @@
 name: Lint PR review
 
 # This repo's linter reviewer: the shared lint-review.yml it publishes, run
-# from this very commit with actionlint on, plus the labeler's table tests.
-# Checks: "lint / review" and "labeler-tests".
+# from this very commit with actionlint on. The script tests run in
+# ci.yml. Check: "lint / review".
 
 on:
   pull_request:
@@ -14,14 +14,7 @@ permissions:
 
 jobs:
   lint:
-    uses: ./.github/workflows/lint-review.yml
+    uses: ./.github/workflows/lint-review.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit
     with:
       actionlint-version: "1.7.12"
 
-  labeler-tests:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - run: bash .github/scripts/label-issue.test.sh

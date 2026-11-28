@@ -1,0 +1,22 @@
+name: CI
+
+# This repo's own pipeline: the shared make-ci.yml it publishes, run from this
+# very commit, with the hygiene script from the same commit. `make ci` runs
+# lint, the script tests and the Playwright fixture. Check: "ci / make".
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  ci:
+    uses: ./.github/workflows/make-ci.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit
+    with:
+      node-version: "24"
+      playwright-report: true
+      scripts-ref: ${{ github.event.pull_request.head.sha || github.sha }}

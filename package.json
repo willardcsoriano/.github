@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "Playwright fixture that exercises make-ci.yml's e2e stage on this repo's own PRs",
+  "packageManager": "pnpm@12.23.0",
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
