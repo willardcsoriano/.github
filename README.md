@@ -16,7 +16,7 @@ This is the shared home for how my repos run on GitHub. GitHub treats a public r
   - [Scorecard (`scorecard-analysis.yml`)](#scorecard-scorecard-analysisyml)
 - [Defaults for every repo](#defaults-for-every-repo)
 - [This repo's own checks](#this-repos-own-checks)
-- [Auditing every repo](#auditing-every-repo)
+- [Auditing and adopting every repo](#auditing-and-adopting-every-repo)
 - [Versioning](#versioning)
 
 ## Reusable workflows
@@ -137,20 +137,25 @@ This repo uses its own shared workflows, run from the same commit (`uses: ./…`
 
 Its ruleset requires `lint / review` and `ci / make`.
 
-## Auditing every repo
+## Auditing and adopting every repo
 
-`bash scripts/audit-repos.sh` checks every active repo on the account against these conventions, private ones included, and prints one row per repo. It only reads, through your `gh` login, and exits non-zero when something needs fixing. Pass repo names to check only those. For each repo it checks:
+Three scripts keep every repo on the conventions. They share one copy of the rules, `scripts/lib/conventions.sh`, so what the audit checks is exactly what adopt fixes. All of them act through your own `gh` login.
 
-- **lint:** it calls the shared lint review;
-- **labeler:** it calls the shared labeler;
-- **pin:** its pins name the newest release tag;
-- **copies:** it keeps no local copy of what this repo shares;
-- **merge:** merge commits are allowed;
-- **public repos only:** a default-branch ruleset (PR-only, no force-push, no deletion, required checks), and secret scanning with push protection.
+- **`bash scripts/audit-repos.sh [REPO..]`** checks every active repo, private ones included, and prints one row per repo. It only reads, and exits non-zero when something needs fixing. The column meanings are in the script's header comment.
+- **`bash scripts/adopt-repo.sh [--dry-run] REPO [REPO..]`** fixes what the audit finds:
+  - Files arrive as one pull request in the target repo, after an issue, with one commit per group. The groups are workflow callers pinned to the newest tag, `dependabot.yml`, a Makefile with the contract targets for the stack it detects, `.editorconfig` and `docs/adr/0000-template.md`.
+  - It never overwrites a file: one that differs from the convention is reported as a conflict and left alone. It never merges.
+  - Settings go through the API: merge commits, Dependabot alerts and security updates, and on public repos secret scanning, push protection, private vulnerability reporting, CodeQL default setup and the ruleset. A setting GitHub refuses (rulesets and CodeQL on a private repo on the Free plan) is reported, never worked around.
+  - A Makefile target it cannot fill fails with `configure me: …` rather than passing, and a check becomes required only when the default branch already has its caller (named by the repo's own job id, e.g. `lint / review`) and, for `ci / make`, a Makefile that can pass and a green run of that check; re-run adopt after the adopt PR merges and CI has run. A "protect main" ruleset gains missing checks; any other ruleset is only reported on. The Makefile follows the repo's package manager (pnpm, npm, or stubs for yarn). With a CodeQL workflow in the repo, default setup is left off.
+  - A description (the repo's purpose statement) is reported for you to write.
+  - Running it again changes nothing, and `--dry-run` prints the plan without changing anything.
+- **`bash scripts/project-backfill.sh [--dry-run] [REPO..]`** adds open issues that are missing from the "Work" project, which it finds by its exact title.
+
+Their tests (`scripts/lib/conventions.test.sh` for the rules, `scripts/adopt-repo.test.sh` for adopt end to end) run against local fixture repos and a fake `gh` in `scripts/testdata/bin/`, with no network; `make test` runs them.
 
 ## Versioning
 
-Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exactly (`uses: …/lint-review.yml@v1.1.0`) and move by editing the pin, which is a one-line, reviewable change in each repo. A tag never moves. `v1` is the first release and stays where it is; `v1.1.0` is the first under this rule.
+Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exactly (`uses: …/lint-review.yml@v1.2.0`) and move by editing the pin, which is a one-line, reviewable change in each repo. A tag never moves. `v1` is the first release and stays where it is; `v1.1.0` is the first under this rule.
 
 To release:
 

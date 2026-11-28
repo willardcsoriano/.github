@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# A fake curl for adopt-repo.test.sh: answers PyPI's JSON API for ruff, or
+# fails like curl -f does (exit 22) when FAKE_CURL_FAIL is set. Logs each
+# invocation to $FAKE_GH_STATE/log.
+set -euo pipefail
+{ printf '%q ' curl "$@"; echo; } >> "${FAKE_GH_STATE:?}/log"
+if [ -n "${FAKE_CURL_FAIL:-}" ]; then
+    echo "curl: (22) The requested URL returned error: 503" >&2
+    exit 22
+fi
+case " $* " in
+    *" https://pypi.org/pypi/ruff/json "*) echo '{"info":{"version":"0.14.2"}}' ;;
+    *) echo "fake curl: unexpected URL in: $*" >&2; exit 6 ;;
+esac
