@@ -47,6 +47,10 @@ case_ 'untracked files are not checked for markers' 0 'no conflict markers' \
     'echo ok > a.txt; git add a.txt; printf "<<<<<<< HEAD\n" > untracked.txt'
 case_ 'trailing whitespace alone is not a finding' 0 'no conflict markers' \
     'printf "a  \n\tb \n" > w.txt; git add w.txt'
+case_ 'a whitespace= attribute is not a marker finding' 0 'no conflict markers' \
+    'printf "a  \n" > f.txt; echo "* whitespace=trailing-space" > .gitattributes; git add .'
+case_ 'markers still found under a whitespace= attribute' 1 'c.txt:1: leftover conflict marker' \
+    'printf "a  \n" > f.txt; printf "<<<<<<< HEAD\n" > c.txt; echo "* whitespace=trailing-space" > .gitattributes; git add .'
 case_ 'conflict-marker-size attribute opts a file out' 0 'no conflict markers' \
     'printf "Title\n=======\n" > s.md; echo "s.md conflict-marker-size=32" > .gitattributes; git add .'
 case_ 'the opt-out covers only the named file' 1 'real.txt:1: leftover conflict marker' \

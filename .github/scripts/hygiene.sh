@@ -37,17 +37,20 @@ fails=0
 # tracked line is "added" and gets checked.
 empty=$(git hash-object -t tree /dev/null)
 ws_off=-trailing-space,-space-before-tab,-indent-with-non-tab,-tab-in-indent,-blank-at-eol,-blank-at-eof,-cr-at-eol
-if markers=$(git -c core.whitespace="$ws_off" diff --no-color --check "$empty" -- . 2>&1); then
-    :
-else
-    status=$?
-    if [ "$status" -ne 2 ]; then  # 2 = findings; anything else is git failing
-        echo "hygiene: git diff --check failed:" >&2
-        echo "$markers" >&2
-        exit 2
-    fi
+# Exit 2 means "something flagged", which can also be a whitespace rule a
+# repo's own `whitespace=` attribute turns on (attributes beat
+# core.whitespace), so only lines naming a marker count as findings.
+status=0
+out=$(git -c core.whitespace="$ws_off" diff --no-color --check "$empty" -- . 2>&1) || status=$?
+if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+    echo "hygiene: git diff --check failed:" >&2
+    echo "$out" >&2
+    exit 2
+fi
+markers=$(grep ': leftover conflict marker$' <<< "$out" || true)
+if [ -n "$markers" ]; then
     echo "Leftover conflict markers:"
-    grep 'leftover conflict marker' <<< "$markers" | sed 's/^/  /'
+    while IFS= read -r line; do printf '  %s\n' "$line"; done <<< "$markers"
     fails=1
 fi
 
@@ -55,7 +58,7 @@ fi
 large=()
 while IFS= read -r -d '' path; do
     if [ ! -f "$path" ] || [ -L "$path" ]; then continue; fi  # deleted in the tree, or a symlink
-    size=$(stat -c %s -- "$path")
+    size=$(wc -c < "$path" | tr -d ' ')  # portable, unlike GNU stat -c
     [ "$size" -gt "$max" ] || continue
     attrs=$(git check-attr filter large-file-ok -- "$path")
     case "$attrs" in
