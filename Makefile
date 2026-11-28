@@ -27,12 +27,14 @@ help: ## List the targets
 
 lint: $(ACTIONLINT) ## Hygiene (conflict markers, file sizes), shellcheck, actionlint
 	bash .github/scripts/hygiene.sh
-	git ls-files -z --cached --others --exclude-standard -- '*.sh' '*.bash' | xargs -0 -r shellcheck
+	git ls-files -z --cached --others --exclude-standard -- '*.sh' '*.bash' 'scripts/testdata/bin/*' | xargs -0 -r shellcheck
 	$(ACTIONLINT)
 
 test: ## Table and fixture tests for the shared scripts (no network)
 	bash .github/scripts/label-issue.test.sh
 	bash .github/scripts/hygiene.test.sh
+	bash scripts/lib/conventions.test.sh
+	bash scripts/adopt-repo.test.sh
 
 e2e: ## Playwright against the fixture page, exercising make-ci.yml's e2e stage
 	$(PNPM) install --frozen-lockfile
