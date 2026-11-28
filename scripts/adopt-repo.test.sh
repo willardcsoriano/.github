@@ -88,7 +88,9 @@ check "dry: nothing changed (state, remotes)" "$before" "$(snapshot)"
 check "dry: no writes" "" "$(writes)"
 check "dry: says it is a dry run" 1 "$(grep -c '^Dry run: nothing will change' <<< "$out")"
 check "dry: plans the Makefile" 1 "$(grep -cE '^  add +Makefile$' <<< "$out")"
-check "dry: plans the ruleset with both checks" 1 "$(grep -c 'set        ruleset "protect main" requiring lint / review ci / make' <<< "$out")"
+check "dry: plans the ruleset with no checks (no callers on main yet)" 1 "$(grep -c 'set        ruleset "protect main" requiring no checks yet' <<< "$out")"
+check "dry: says lint / review is not required yet" 1 "$(grep -c 'waiting    lint / review not required yet: no caller on main' <<< "$out")"
+check "dry: says ci / make is not required yet" 1 "$(grep -c 'waiting    ci / make not required yet: no caller on main' <<< "$out")"
 check "dry: only main on the remote" "refs/heads/main" "$(remote fixture-dry for-each-ref --format='%(refname)')"
 
 # --------------------------------------------------- first run, shell repo
@@ -132,8 +134,9 @@ check "shell: security updates on" true "$(jq .enabled "$r/automated-security-fi
 check "shell: private vuln reporting on" true "$(jq .enabled "$r/private-vulnerability-reporting.json")"
 check "shell: CodeQL configured" "configured default" "$(jq -r '"\(.state) \(.query_suite)"' "$r/code-scanning/default-setup.json")"
 check "shell: one ruleset, protect main" "1 protect main" "$(jq -r '"\(length) \(.[0].name)"' "$r/rulesets.json")"
-check "shell: ruleset requires lint and ci" "lint / review,ci / make" \
-    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$r/rulesets.json")"
+check "shell: first ruleset has no status-check rule (nothing on main reports one)" "deletion,non_fast_forward,pull_request" \
+    "$(jq -r '[.[0].rules[].type] | join(",")' "$r/rulesets.json")"
+check "shell: no check-runs lookup before a ci caller is on main" 0 "$(grep -c 'check-runs' "$FAKE_GH_STATE/log" || true)"
 check "shell: description left to you" 1 "$(grep -c "needs-you  description is empty" <<< "$out")"
 check "shell: description not invented" "" "$(jq -r .description "$r.json")"
 
@@ -147,16 +150,37 @@ check "shell rerun: points at the open PR" 1 "$(grep -c 'pending    PR #2 is sti
 check "shell rerun: does not re-plan settings" 0 "$(grep -c '^  set ' <<< "$out" || true)"
 
 # --------------------------------------------- after the PR is merged
+# GitHub keeps the branch after a merge, and the issue closes with the PR.
+# Callers are on main now, but no ci / make run has finished yet.
 remote fixture-shell update-ref refs/heads/main "refs/heads/$br"
-remote fixture-shell update-ref -d "refs/heads/$br"
 jq '.state = "MERGED"' "$FAKE_GH_STATE/prs/fixture-shell/2.json" > "$tmp/pr" && mv "$tmp/pr" "$FAKE_GH_STATE/prs/fixture-shell/2.json"
-before=$(snapshot)
+jq '.state = "CLOSED"' "$FAKE_GH_STATE/issues/fixture-shell/1.json" > "$tmp/is" && mv "$tmp/is" "$FAKE_GH_STATE/issues/fixture-shell/1.json"
 run fixture-shell
 check "shell merged: exit 0" 0 "$rc"
-check "shell merged: no writes" "" "$(writes)"
-check "shell merged: nothing changed" "$before" "$(snapshot)"
-check "shell merged: says no-op" 1 "$(grep -c 'no-op      nothing to change' <<< "$out")"
+check "shell merged: PUTs the ruleset it made, nothing else" "gh api -X PUT repos/willardcsoriano/fixture-shell/rulesets/1 --input - --silent" "$(writes | sed 's/ *$//')"
+check "shell merged: lint / review now required" "lint / review" \
+    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$r/rulesets.json")"
+check "shell merged: still one ruleset, same id" "1 1 protect main" "$(jq -r '"\(length) \(.[0].id) \(.[0].name)"' "$r/rulesets.json")"
+check "shell merged: ci / make waits for a green run" 1 "$(grep -c 'waiting    ci / make not required yet: needs a green run on main; re-run adopt after one' <<< "$out")"
+check "shell merged: asked for that check run on main" 1 "$(grep -c 'check-runs.*check_name=ci\\ /\\ make' "$FAKE_GH_STATE/log")"
 check "shell merged: nothing to add" 0 "$(grep -cE '^  (add|conflict) ' <<< "$out" || true)"
+
+# A green ci / make on main's head: the re-run adds it, keeping the rest.
+mkdir -p "$api/fixture-shell/commits/main"
+echo '{"check_runs":[{"name":"ci / make","conclusion":"success"}]}' > "$api/fixture-shell/commits/main/check-runs.json"
+run fixture-shell
+check "shell green: exit 0" 0 "$rc"
+check "shell green: one PUT" 1 "$(writes | grep -c -- '-X PUT .*rulesets/1')"
+check "shell green: reported as a set line" 1 "$(grep -c '^  set        ruleset "protect main": also require ci / make$' <<< "$out")"
+check "shell green: lint and ci required, union" "lint / review,ci / make" \
+    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$r/rulesets.json")"
+check "shell green: other rules intact" "deletion,non_fast_forward,pull_request,required_status_checks" "$(jq -r '[.[0].rules[].type] | join(",")' "$r/rulesets.json")"
+before=$(snapshot)
+run fixture-shell
+check "shell settled: exit 0" 0 "$rc"
+check "shell settled: no writes" "" "$(writes)"
+check "shell settled: nothing changed" "$before" "$(snapshot)"
+check "shell settled: says no-op" 1 "$(grep -c 'no-op      nothing to change' <<< "$out")"
 
 # ------------------------------- private repo with conflicting files
 fixture fixture-conflict private "Invented repo for tests" \
@@ -200,8 +224,8 @@ fixture fixture-bare public "Invented" 'README.md=# x'
 run fixture-bare
 check "bare: exit 0" 0 "$rc"
 check "bare: Makefile says configure me" 2 "$(remote fixture-bare show 1-adopt-conventions:Makefile | grep -c 'configure me:')"
-check "bare: ruleset requires only lint (no deadlock)" "lint / review" \
-    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$api/fixture-bare/rulesets.json")"
+check "bare: ruleset has no status-check rule (no deadlock)" "deletion,non_fast_forward,pull_request" \
+    "$(jq -r '[.[0].rules[].type] | join(",")' "$api/fixture-bare/rulesets.json")"
 
 # ------- a public repo whose own Makefile lacks the contract: no ci / make
 fixture fixture-partial public "Invented" 'Makefile=build:
@@ -209,8 +233,8 @@ fixture fixture-partial public "Invented" 'Makefile=build:
 run fixture-partial
 check "partial: exit 0" 0 "$rc"
 check "partial: Makefile reported, not replaced" 1 "$(grep -c 'conflict   Makefile (lacks: help,lint,test,e2e,ci): left as it is' <<< "$out")"
-check "partial: ruleset requires only lint (no deadlock)" "lint / review" \
-    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$api/fixture-partial/rulesets.json")"
+check "partial: ruleset has no status-check rule (no deadlock)" "deletion,non_fast_forward,pull_request" \
+    "$(jq -r '[.[0].rules[].type] | join(",")' "$api/fixture-partial/rulesets.json")"
 
 # --------------------------- an existing ruleset is reported, not replaced
 fixture fixture-ruled public "Invented" 'a.sh=#!/bin/sh'
@@ -219,9 +243,81 @@ before=$(cat "$api/fixture-ruled/rulesets.json")
 run fixture-ruled
 check "ruled: ruleset untouched" "$before" "$(cat "$api/fixture-ruled/rulesets.json")"
 check "ruled: no POST" 0 "$(grep -c -- '-X POST' "$FAKE_GH_STATE/log" || true)"
-# a.sh has no tests, so its Makefile test target says configure me and
-# ci / make is not wanted as a required check.
-check "ruled: says what it lacks" 1 "$(grep -c 'needs-you  existing ruleset lacks MISSING(non_fast_forward,pull_request,required_status_checks,check:lint / review)' <<< "$out")"
+# Nothing on main is a caller yet, so no check is wanted; the foreign
+# ruleset is still only reported on.
+check "ruled: says what it lacks" 1 "$(grep -c 'needs-you  existing ruleset lacks MISSING(non_fast_forward,pull_request,required_status_checks)' <<< "$out")"
+check "ruled: no PUT either" 0 "$(grep -c -- '-X PUT.*rulesets' "$FAKE_GH_STATE/log" || true)"
+
+# Same, with callers on main and a green run: a ruleset not named "protect
+# main" is reported on and left alone, never edited.
+mk_ready=$'help: ## h\nlint: ## l\n\t@true\ntest: ## t\n\t@true\ne2e: ## e\n\t@true\nci: lint test e2e ## c'
+fixture fixture-ruled2 public "Invented" "Makefile=$mk_ready" \
+    '.github/workflows/lint.yml=jobs:
+  lint:
+    uses: willardcsoriano/.github/.github/workflows/lint-review.yml@v1.3.0'
+mkdir -p "$api/fixture-ruled2/commits/main"
+echo '{"check_runs":[{"conclusion":"success"}]}' > "$api/fixture-ruled2/commits/main/check-runs.json"
+echo '[{"id":7,"name":"mine","target":"branch","rules":[{"type":"deletion"}]}]' > "$api/fixture-ruled2/rulesets.json"
+before=$(cat "$api/fixture-ruled2/rulesets.json")
+run fixture-ruled2
+check "ruled2: someone else's ruleset untouched" "$before" "$(cat "$api/fixture-ruled2/rulesets.json")"
+check "ruled2: reports the missing check too" 1 "$(grep -c 'existing ruleset lacks MISSING(non_fast_forward,pull_request,required_status_checks,check:lint / review)' <<< "$out")"
+
+# --------- check names come from the repo's own job ids, on main only
+fixture fixture-named public "Invented" "Makefile=$mk_ready" \
+    '.github/workflows/lint.yml=jobs:
+  review:
+    uses: willardcsoriano/.github/.github/workflows/lint-review.yml@v1.3.0' \
+    '.github/workflows/build.yml=jobs:
+  build:
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.3.0'
+mkdir -p "$api/fixture-named/commits/main"
+echo '{"check_runs":[{"conclusion":"success"}]}' > "$api/fixture-named/commits/main/check-runs.json"
+run fixture-named
+check "named: exit 0" 0 "$rc"
+check "named: checks follow the job ids" "review / review,build / make" \
+    "$(jq -r '.[0].rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' "$api/fixture-named/rulesets.json")"
+check "named: asked for build / make, not ci / make" 1 "$(grep -c 'check_name=build\\ /\\ make' "$FAKE_GH_STATE/log")"
+
+# ----------------- a red or missing ci run on main: not required, said so
+fixture fixture-red public "Invented" "Makefile=$mk_ready" \
+    '.github/workflows/ci.yml=jobs:
+  ci:
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.3.0'
+mkdir -p "$api/fixture-red/commits/main"
+echo '{"check_runs":[{"conclusion":"failure"}]}' > "$api/fixture-red/commits/main/check-runs.json"
+run fixture-red
+check "red: exit 0" 0 "$rc"
+check "red: not required" "deletion,non_fast_forward,pull_request" "$(jq -r '[.[0].rules[].type] | join(",")' "$api/fixture-red/rulesets.json")"
+check "red: says why" 1 "$(grep -c 'waiting    ci / make not required yet: needs a green run on main; re-run adopt after one' <<< "$out")"
+fixture fixture-unready public "Invented" 'Makefile=help:
+	@true
+lint:
+	@echo "configure me: x"; exit 1
+test:
+e2e:
+ci:' \
+    '.github/workflows/ci.yml=jobs:
+  ci:
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.3.0'
+mkdir -p "$api/fixture-unready/commits/main"
+echo '{"check_runs":[{"conclusion":"success"}]}' > "$api/fixture-unready/commits/main/check-runs.json"
+run fixture-unready
+check "unready: a green run does not make an unconfigured Makefile required" "deletion,non_fast_forward,pull_request" "$(jq -r '[.[0].rules[].type] | join(",")' "$api/fixture-unready/rulesets.json")"
+check "unready: says the Makefile is why" 1 "$(grep -c 'waiting    ci / make not required yet: the Makefile on main' <<< "$out")"
+
+# ---------- advanced CodeQL setup: default setup is left as it is
+fixture fixture-codeql public "Invented" 'a.sh=#!/bin/sh' \
+    '.github/workflows/codeql.yml=jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: github/codeql-action/analyze@0123456789abcdef # v3'
+run fixture-codeql
+check "codeql wf: exit 0" 0 "$rc"
+check "codeql wf: says so" 1 "$(grep -c 'codeql     CodeQL workflow present; default setup left as it is' <<< "$out")"
+check "codeql wf: default setup untouched" not-configured "$(jq -r .state "$api/fixture-codeql/code-scanning/default-setup.json")"
+check "codeql wf: no write to code-scanning" 0 "$(grep -c 'code-scanning/default-setup.*-X\|-X.*code-scanning' "$FAKE_GH_STATE/log" || true)"
 
 # ------------------- a setting GitHub refuses is reported, the rest applied
 fixture fixture-forbidden public "Invented" 'a.sh=#!/bin/sh'

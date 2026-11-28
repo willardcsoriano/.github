@@ -131,15 +131,11 @@ adopt_repo() {
     }
     put() { mkdir -p "$(dirname "$gen/$1")"; cat > "$gen/$1"; }
 
-    local key path with lint_on=false ci_on=false
+    local key path with
     for key in "${CONV_WF_KEYS[@]}"; do
         [ "$key" = scorecard ] && [ "$vis" != public ] && continue
         path=${CONV_WF_CALLER[$key]}
-        if conv_calls "$key" $self <<< "$workflows"; then
-            [ "$key" = lint ] && lint_on=true
-            [ "$key" = ci ] && ci_on=true
-            continue
-        fi
+        if conv_calls "$key" $self <<< "$workflows"; then continue; fi
         if [ -z "${shipped[$key]:-}" ]; then
             say unavailable "$path: ${CONV_WF_REUSABLE[$key]} is not in $SHARED $latest yet"
             continue
@@ -154,12 +150,7 @@ adopt_repo() {
                 ;;
         esac
         conv_gen_workflow "$key" "$latest" "$branch" "${with[@]}" | put "$path"
-        local before=${#add_wf[@]}
         plan_file add_wf "$path"
-        if [ "${#add_wf[@]}" -gt "$before" ]; then
-            [ "$key" = lint ] && lint_on=true
-            [ "$key" = ci ] && ci_on=true
-        fi
     done
 
     local dep=.github/dependabot.yml
@@ -178,14 +169,6 @@ adopt_repo() {
     plan_file add_editor .editorconfig conv_editorconfig_ok
     conv_gen_adr_template | put docs/adr/0000-template.md
     plan_file add_adr docs/adr/0000-template.md conv_adr_template_ok
-
-    # The Makefile as it will be once the PR merges.
-    local final_make="$dir/Makefile"
-    [ -e "$final_make" ] || final_make="$gen/Makefile"
-    local -a checks=()
-    $lint_on && checks+=("$CONV_CHECK_LINT")
-    # Only a Makefile that can pass makes ci / make a required check.
-    if $ci_on && conv_make_ready < "$final_make"; then checks+=("$CONV_CHECK_CI"); fi
 
     local -a adding=("${add_wf[@]}" "${add_dependabot[@]}" "${add_make[@]}" "${add_editor[@]}" "${add_adr[@]}")
     for path in "${adding[@]}"; do say add "$path"; done
@@ -210,21 +193,68 @@ adopt_repo() {
         fi
         [ "$(gh api "repos/$full/private-vulnerability-reporting" --jq .enabled 2>/dev/null || echo false)" = true ] ||
             plan_set "private vulnerability reporting" "" -X PUT "repos/$full/private-vulnerability-reporting"
-        [ "$(gh api "repos/$full/code-scanning/default-setup" --jq .state 2>/dev/null || echo unknown)" = configured ] ||
+        if conv_has_codeql_workflow <<< "$workflows"; then
+            say codeql "CodeQL workflow present; default setup left as it is"
+        elif [ "$(gh api "repos/$full/code-scanning/default-setup" --jq .state 2>/dev/null || echo unknown)" != configured ]; then
             plan_set "CodeQL default setup" "" -X PATCH "repos/$full/code-scanning/default-setup" \
                 -f state=configured -f query_suite=default
+        fi
+
+        # Required checks come from the default branch as it is now, never
+        # from what the adopt PR adds: a check nothing reports blocks every
+        # merge, the adopt PR included.
+        local -a checks=() lint_jobs=() ci_jobs=()
+        local j name mk_ready=false conclusion
+        mapfile -t lint_jobs < <(conv_caller_jobs lint $self <<< "$workflows")
+        mapfile -t ci_jobs < <(conv_caller_jobs ci $self <<< "$workflows")
+        for j in "${lint_jobs[@]}"; do checks+=("$j / $CONV_JOB_LINT"); done
+        [ "${#lint_jobs[@]}" -gt 0 ] ||
+            say waiting "$CONV_CHECK_LINT not required yet: no caller on $branch; re-run adopt once one is merged"
+        [ ! -f "$dir/Makefile" ] || ! conv_make_ready < "$dir/Makefile" || mk_ready=true
+        [ "${#ci_jobs[@]}" -gt 0 ] ||
+            say waiting "$CONV_CHECK_CI not required yet: no caller on $branch; re-run adopt once one is merged"
+        for j in "${ci_jobs[@]}"; do
+            name="$j / $CONV_JOB_CI"
+            if ! $mk_ready; then
+                say waiting "$name not required yet: the Makefile on $branch is missing a target or says configure me"
+                continue
+            fi
+            conclusion=$(gh api -X GET "repos/$full/commits/$branch/check-runs" -f check_name="$name" \
+                --jq '.check_runs[0].conclusion // ""' 2>/dev/null) || conclusion=
+            if [ "$conclusion" = success ]; then
+                checks+=("$name")
+            else
+                say waiting "$name not required yet: needs a green run on $branch; re-run adopt after one"
+            fi
+        done
+
         local nrulesets
         nrulesets=$(gh api "repos/$full/rulesets" --jq '[.[] | select(.target == "branch")] | length' 2>/dev/null || echo error)
         if [ "$nrulesets" = 0 ]; then
-            plan_set "ruleset \"protect main\" requiring ${checks[*]:-no checks}" \
+            plan_set "ruleset \"protect main\" requiring ${checks[*]:-no checks yet}" \
                 "$(conv_ruleset_json "${checks[@]}")" -X POST "repos/$full/rulesets" --input -
         elif [ "$nrulesets" = error ]; then
             say error "cannot list rulesets"; failed=1
         else
-            # Never replace a ruleset someone made: say what it lacks.
-            local lacks
-            lacks=$( { gh api "repos/$full/rules/branches/$branch" 2>/dev/null || echo '[]'; } |
-                conv_rules_verdict "${checks[@]}")
+            local lacks rules pm_id body
+            local -a absent=()
+            rules=$(gh api "repos/$full/rules/branches/$branch" 2>/dev/null || echo '[]')
+            pm_id=$(gh api "repos/$full/rulesets" --jq '[.[] | select(.name == "protect main" and .target == "branch")][0].id // empty' 2>/dev/null) || pm_id=
+            if [ -n "$pm_id" ]; then
+                # Our own ruleset: add the wanted checks to it, never remove or loosen a rule.
+                mapfile -t absent < <(conv_missing_checks "${checks[@]}" <<< "$rules")
+                if [ "${#absent[@]}" -gt 0 ]; then
+                    if body=$(gh api "repos/$full/rulesets/$pm_id" | conv_ruleset_with_checks "${absent[@]}"); then
+                        plan_set "ruleset \"protect main\": also require ${absent[*]}" "$body" -X PUT "repos/$full/rulesets/$pm_id" --input -
+                    else
+                        say error "cannot read ruleset $pm_id"; failed=1
+                    fi
+                fi
+                lacks=$(conv_rules_verdict <<< "$rules")
+            else
+                # Never replace a ruleset someone made: say what it lacks.
+                lacks=$(conv_rules_verdict "${checks[@]}" <<< "$rules")
+            fi
             [ "$lacks" = ok ] || say needs-you "existing ruleset lacks $lacks; edit it by hand"
         fi
     else
@@ -235,13 +265,11 @@ adopt_repo() {
     [ "$(conv_desc_verdict "$desc")" = ok ] ||
         say needs-you "description is empty: write the repo's purpose statement (gh repo edit $full -d ...)"
 
-    # An adopt PR or branch still in flight: don't open a second one.
+    # An adopt PR still open: don't open a second one.
     local pending=""
     if [ "${#adding[@]}" -gt 0 ]; then
         pending=$(gh pr list -R "$full" --state open --json number,headRefName \
             --jq ".[] | select(.headRefName | endswith(\"-$BRANCH_SUFFIX\")) | \"PR #\\(.number)\"" | head -1)
-        [ -n "$pending" ] || pending=$(git -C "$dir" ls-remote --heads origin "*-$BRANCH_SUFFIX" |
-            awk '{ sub("refs/heads/", "", $2); print "branch " $2; exit }')
         [ -z "$pending" ] || say pending "$pending is still open: merge or close it, then re-run"
     fi
 

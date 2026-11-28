@@ -10,7 +10,10 @@
 # dropped). Missing file = 404. An empty file answers 204. <path>.json.fail,
 # when present, makes every write to that path fail with its contents as
 # the HTTP status (e.g. "403 Forbidden"). Writes change the files, so a
-# second run sees what the first one did. Issues and PRs live under
+# second run sees what the first one did. A GET with -f fields answers from
+# the same file and ignores the fields (check-runs). One ruleset,
+# repos/O/R/rulesets/ID, is an element of the array in rulesets.json: GET
+# reads it, PUT replaces it. Issues and PRs live under
 # $FAKE_GH_STATE/issues/<repo>/ and $FAKE_GH_STATE/prs/<repo>/.
 set -euo pipefail
 
@@ -51,6 +54,27 @@ api() {
     [ -n "$path" ] || die "fake gh api: no path"
     [ "$path" != graphql ] || die "fake gh api: graphql is not faked"
     local file="$st/api/$path.json" body code
+
+    if [[ $path =~ ^(repos/[^/]+/[^/]+/rulesets)/([0-9]+)$ ]]; then
+        # One ruleset of the array.
+        local rs="$st/api/${BASH_REMATCH[1]}.json" id=${BASH_REMATCH[2]}
+        if [ ! -f "$rs" ] || [ "$(jq --argjson i "$id" '[.[] | select(.id == $i)] | length' "$rs")" -eq 0 ]; then
+            $include && printf 'HTTP/2.0 404 Not Found\n\n'
+            die "Not Found (HTTP 404)"
+        fi
+        if [ "$method" = PUT ]; then
+            [ -f "$rs.fail" ] && { code=$(cat "$rs.fail"); die "${code#* } (HTTP ${code%% *})"; }
+            $have_input || die "fake gh api: PUT ruleset needs --input"
+            jq --argjson i "$id" --argjson p "$input" 'map(if .id == $i then $p + {id: $i} else . end)' "$rs" > "$rs.new" && mv "$rs.new" "$rs"
+        elif [ "$method" != GET ]; then
+            die "fake gh api: unsupported method $method on a ruleset"
+        fi
+        body=$(jq -c --argjson i "$id" '.[] | select(.id == $i)' "$rs")
+        $include && printf 'HTTP/2.0 200 OK\n\n'
+        $silent && return 0
+        if [ -n "$jq_expr" ]; then jq -r "$jq_expr" <<< "$body"; else printf '%s\n' "$body"; fi
+        return 0
+    fi
 
     if [ "$method" != GET ]; then
         if [ -f "$file.fail" ]; then
