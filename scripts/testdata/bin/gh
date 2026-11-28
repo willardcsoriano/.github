@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# A fake gh for adopt-repo.test.sh: just enough of gh 2.46 for adopt-repo.sh,
+# answering from fixture files instead of GitHub. Never reaches a network.
+#
+#   FAKE_GH_STATE   directory holding the fixture state; every invocation is
+#                   appended to $FAKE_GH_STATE/log, one line, args %q-quoted
+#   FAKE_GH_REMOTES directory of bare git repos, <name>.git, the "remotes"
+#
+# REST resources are files: $FAKE_GH_STATE/api/<path>.json (query string
+# dropped). Missing file = 404. An empty file answers 204. <path>.json.fail,
+# when present, makes every write to that path fail with its contents as
+# the HTTP status (e.g. "403 Forbidden"). Writes change the files, so a
+# second run sees what the first one did. Issues and PRs live under
+# $FAKE_GH_STATE/issues/<repo>/ and $FAKE_GH_STATE/prs/<repo>/.
+set -euo pipefail
+
+st=${FAKE_GH_STATE:?FAKE_GH_STATE unset}
+{ printf '%q ' gh "$@"; echo; } >> "$st/log"
+
+die() { echo "gh: $*" >&2; exit 1; }
+repo_of() { [[ $1 == */* ]] || die "want OWNER/REPO, got $1"; printf '%s\n' "${1#*/}"; }
+# The next issue/PR number in a repo (they share one sequence, as on GitHub).
+next_number() {
+    local f="$st/counter-$1" n=0
+    [ -f "$f" ] && n=$(cat "$f")
+    n=$((n + 1))
+    echo "$n" > "$f"
+    echo "$n"
+}
+
+api() {
+    local method=GET path="" jq_expr="" silent=false include=false input="" have_input=false
+    local -a fields=()
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            -X | --method) method=$2; shift 2 ;;
+            -H | --header) shift 2 ;;
+            -q | --jq) jq_expr=$2; shift 2 ;;
+            --silent) silent=true; shift ;;
+            -i | --include) include=true; shift ;;
+            --paginate) shift ;;
+            -f | --raw-field) fields+=("s:$2"); shift 2 ;;
+            -F | --field) fields+=("t:$2"); shift 2 ;;
+            --input) have_input=true
+                if [ "$2" = - ]; then input=$(cat); else input=$(cat "$2"); fi
+                shift 2 ;;
+            -*) die "fake gh api: unsupported flag $1" ;;
+            *) path=${1%%\?*}; shift ;;
+        esac
+    done
+    [ -n "$path" ] || die "fake gh api: no path"
+    [ "$path" != graphql ] || die "fake gh api: graphql is not faked"
+    local file="$st/api/$path.json" body code
+
+    if [ "$method" != GET ]; then
+        if [ -f "$file.fail" ]; then
+            code=$(cat "$file.fail")
+            die "${code#* } (HTTP ${code%% *})"
+        fi
+        # The request body: --input, else the fields as a JSON object.
+        local patch='{}' kv k v
+        if $have_input; then
+            patch=$input
+        elif [ "${#fields[@]}" -gt 0 ]; then
+            for kv in "${fields[@]}"; do
+                k=${kv:2}; v=${k#*=}; k=${k%%=*}
+                if [ "${kv:0:1}" = t ] && [[ $v =~ ^(true|false|null|-?[0-9]+)$ ]]; then
+                    patch=$(jq -c --arg k "$k" --argjson v "$v" '.[$k] = $v' <<< "$patch")
+                else
+                    patch=$(jq -c --arg k "$k" --arg v "$v" '.[$k] = $v' <<< "$patch")
+                fi
+            done
+        fi
+        mkdir -p "$(dirname "$file")"
+        case $method in
+            PUT)
+                if $have_input || [ "${#fields[@]}" -gt 0 ]; then printf '%s\n' "$patch" > "$file"
+                else
+                    case $path in
+                        */automated-security-fixes) echo '{"enabled":true,"paused":false}' > "$file" ;;
+                        */private-vulnerability-reporting) echo '{"enabled":true}' > "$file" ;;
+                        *) : > "$file" ;;
+                    esac
+                fi ;;
+            PATCH)
+                [ -s "$file" ] || echo '{}' > "$file"
+                jq --argjson p "$patch" '. * $p' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+            POST)
+                [ -s "$file" ] || echo '[]' > "$file"
+                jq --argjson p "$patch" '. + [$p + {id: (length + 1)}]' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+            *) die "fake gh api: unsupported method $method" ;;
+        esac
+        body=$(cat "$file")
+        code="200 OK"
+    elif [[ $path =~ ^repos/[^/]+/[^/]+/rules/branches/ ]]; then
+        # The rules in effect: those of every ruleset the repo has.
+        local rs="$st/api/${path%%/rules/branches/*}/rulesets.json"
+        if [ -s "$rs" ]; then body=$(jq -c '[.[].rules[]]' "$rs"); else body='[]'; fi
+        code="200 OK"
+    elif [ -f "$file" ]; then
+        body=$(cat "$file")
+        if [ -s "$file" ]; then code="200 OK"; else code="204 No Content"; fi
+    else
+        $include && printf 'HTTP/2.0 404 Not Found\n\n'
+        die "Not Found (HTTP 404)"
+    fi
+
+    $include && printf 'HTTP/2.0 %s\n\n' "$code"
+    $silent && return 0
+    [ -n "$body" ] || return 0
+    if [ -n "$jq_expr" ]; then jq -r "$jq_expr" <<< "$body"; else printf '%s\n' "$body"; fi
+}
+
+# Parse -R/--title/--body-file/--base/--head/--state/--json/--jq for issue and pr.
+declare -A opt=()
+parse() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            -R | --repo) opt[repo]=$2; shift 2 ;;
+            -t | --title) opt[title]=$2; shift 2 ;;
+            -F | --body-file) opt[body]=$(cat "$2"); shift 2 ;;
+            -B | --base) opt[base]=$2; shift 2 ;;
+            -H | --head) opt[head]=$2; shift 2 ;;
+            -s | --state) opt[state]=$2; shift 2 ;;
+            --json) shift 2 ;;
+            -q | --jq) opt[jq]=$2; shift 2 ;;
+            *) die "fake gh: unsupported argument $1" ;;
+        esac
+    done
+}
+
+case "$1 ${2:-}" in
+    "api "*) shift; api "$@" ;;
+    "repo clone")
+        shift 2
+        name=$(repo_of "$1")
+        [ -d "$FAKE_GH_REMOTES/$name.git" ] || die "repository not found"
+        git clone --quiet "$FAKE_GH_REMOTES/$name.git" "$2" ;;
+    "issue create")
+        shift 2; parse "$@"
+        name=$(repo_of "${opt[repo]}")
+        n=$(next_number "$name")
+        mkdir -p "$st/issues/$name"
+        jq -n --argjson n "$n" --arg t "${opt[title]}" --arg b "${opt[body]}" \
+            '{number: $n, title: $t, body: $b, state: "OPEN"}' > "$st/issues/$name/$n.json"
+        echo "https://github.com/${opt[repo]}/issues/$n" ;;
+    "pr create")
+        shift 2; parse "$@"
+        name=$(repo_of "${opt[repo]}")
+        # As on GitHub: the head branch must already be on the remote.
+        git -C "$FAKE_GH_REMOTES/$name.git" rev-parse --verify --quiet "refs/heads/${opt[head]}" >/dev/null ||
+            die "head branch ${opt[head]} is not on the remote"
+        n=$(next_number "$name")
+        mkdir -p "$st/prs/$name"
+        jq -n --argjson n "$n" --arg t "${opt[title]}" --arg b "${opt[body]}" --arg h "${opt[head]}" \
+            --arg base "${opt[base]}" \
+            '{number: $n, title: $t, body: $b, headRefName: $h, baseRefName: $base, state: "OPEN"}' \
+            > "$st/prs/$name/$n.json"
+        echo "https://github.com/${opt[repo]}/pull/$n" ;;
+    "pr list")
+        shift 2; parse "$@"
+        name=$(repo_of "${opt[repo]}")
+        want=$(tr '[:lower:]' '[:upper:]' <<< "${opt[state]:-open}")
+        list=$(cat "$st/prs/$name"/*.json 2>/dev/null | jq -s --arg s "$want" '[.[] | select(.state == $s)]')
+        if [ -n "${opt[jq]:-}" ]; then jq -r "${opt[jq]}" <<< "$list"; else printf '%s\n' "$list"; fi ;;
+    *) die "fake gh: unsupported command: $*" ;;
+esac
