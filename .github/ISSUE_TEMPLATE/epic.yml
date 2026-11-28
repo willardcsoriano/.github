@@ -1,0 +1,33 @@
+name: Epic
+description: Big work split into child issues
+title: "feat(<scope>): "
+labels: [enhancement, epic]
+body:
+  - type: input
+    id: problem-statement
+    attributes:
+      label: Problem statement
+      description: One sentence, the problem stated as the outcome wanted.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: The full problem, the evidence for it, and why now.
+    validations:
+      required: true
+  - type: textarea
+    id: children
+    attributes:
+      label: Child issues
+      description: One task-list line per child issue (`- [ ] #N`). Add them as the children are opened.
+      value: |
+        - [ ] #
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: One criterion per line. Each should become an automated check.
+    validations:
+      required: true
