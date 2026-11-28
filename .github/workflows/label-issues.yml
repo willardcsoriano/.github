@@ -18,7 +18,7 @@ name: Label issues (reusable)
 #     issues: write
 #   jobs:
 #     label:
-#       uses: willardcsoriano/.github/.github/workflows/label-issues.yml@v1.1.0
+#       uses: willardcsoriano/.github/.github/workflows/label-issues.yml@v1.2.0
 
 on:
   workflow_call:
@@ -27,7 +27,7 @@ on:
         description: Ref of willardcsoriano/.github to take the labeler script from
         type: string
         # Set to the tag this file is released under (see README, Versioning).
-        default: v1.1.0
+        default: v1.2.0
 
 jobs:
   label:
