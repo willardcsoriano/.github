@@ -13,6 +13,6 @@ permissions:
 
 jobs:
   label:
-    uses: ./.github/workflows/label-issues.yml
+    uses: ./.github/workflows/label-issues.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit
     with:
       scripts-ref: ${{ github.sha }}

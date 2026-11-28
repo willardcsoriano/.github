@@ -1,7 +1,7 @@
 name: Lint PR review
 
 # This repo's linter reviewer: the shared lint-review.yml it publishes, run
-# from this very commit with actionlint on. The script tests run in
+# from this very commit with actionlint and zizmor on. The script tests run in
 # ci.yml. Check: "lint / review".
 
 on:
@@ -17,4 +17,5 @@ jobs:
     uses: ./.github/workflows/lint-review.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit
     with:
       actionlint-version: "1.7.12"
+      zizmor-version: "1.33.1"
 

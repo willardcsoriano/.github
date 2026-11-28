@@ -6,8 +6,10 @@ name: Lint review (reusable)
 # either way, so a ruleset that requires it requires that it ran.
 #
 # Always: shellcheck on changed shell files (shellcheck ships on
-# ubuntu-latest). Optional, by input: ruff on changed Python, and actionlint
-# on the repo's workflows (its own shellcheck pass covers their run: steps).
+# ubuntu-latest). Optional, by input: ruff on changed Python, actionlint on
+# the repo's workflows (its own shellcheck pass covers their run: steps), and
+# zizmor, a security analyser for workflows (injection, over-broad tokens,
+# unpinned actions), run offline.
 #
 # Caller:
 #
@@ -22,6 +24,7 @@ name: Lint review (reusable)
 #       uses: willardcsoriano/.github/.github/workflows/lint-review.yml@v1.1.0
 #       with:
 #         ruff-version: "0.16.10"   # optional
+#         zizmor-version: "1.33.1"  # optional
 #
 # The check is reported as "lint / review" (caller job / this job).
 
@@ -42,6 +45,10 @@ on:
         description: Lint .github/workflows with this actionlint version (empty skips it)
         type: string
         default: ""
+      zizmor-version:
+        description: Audit .github/workflows with this zizmor version, offline (empty skips it)
+        type: string
+        default: ""
 
 jobs:
   review:
@@ -50,9 +57,13 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history fetches every branch into origin/* (actions/checkout
+          # v7.0.1, getRefSpecForAllHistory), so the base branch needs no
+          # second, authenticated fetch and no credential is left on disk.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install actionlint (checksum verified)
         if: inputs.actionlint-version != ''
@@ -73,9 +84,9 @@ jobs:
           SHELL_PATHS: ${{ inputs.shell-paths }}
           RUFF_VERSION: ${{ inputs.ruff-version }}
           ACTIONLINT: ${{ inputs.actionlint-version != '' }}
+          ZIZMOR_VERSION: ${{ inputs.zizmor-version }}
         run: |
           set -uo pipefail
-          git fetch origin "$BASE_REF" --depth=1
           changed() { git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- "$@" || true; }
           mapfile -t shell_specs < <(printf '%s\n' "$SHELL_PATHS" | sed '/^[[:space:]]*$/d')
           SH=$(changed "${shell_specs[@]}")
@@ -93,7 +104,7 @@ jobs:
             echo
           }
           {
-            if [ -z "$SH$PY" ] && [ "$ACTIONLINT" != true ]; then
+            if [ -z "$SH$PY$ZIZMOR_VERSION" ] && [ "$ACTIONLINT" != true ]; then
               echo "No files this review lints changed in this PR."
             fi
             if [ -n "$SH" ]; then
@@ -105,6 +116,12 @@ jobs:
             fi
             if [ "$ACTIONLINT" = true ]; then
               report actionlint ".github/workflows/" "$("$RUNNER_TEMP/actionlint" -no-color 2>&1)"
+            fi
+            if [ -n "$ZIZMOR_VERSION" ]; then
+              # Exit 0 is clean; 11-14 mean findings, which the output shows.
+              # Any other status is zizmor failing, which must not read as clean.
+              OUT=$(pipx run "zizmor==$ZIZMOR_VERSION" --offline --format plain .github/workflows 2>&1) && OUT=""
+              report "zizmor $ZIZMOR_VERSION" ".github/workflows/" "$OUT"
             fi
           } > review.md
 
