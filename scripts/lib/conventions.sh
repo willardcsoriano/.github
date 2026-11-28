@@ -311,8 +311,9 @@ conv_gen_workflow() {
         stale)
             _conv_wf_head "Stale issues" "${CONV_WF_REUSABLE[$key]}"
             printf '%s\n' "on:" "  schedule:" '    - cron: "17 4 * * 1"' "  workflow_dispatch:" \
-                "permissions:" "  issues: write" \
-                "jobs:" "  stale:" "    uses: $uses" ;;
+                "permissions: {}" \
+                "jobs:" "  stale:" "    permissions:" "      actions: write" "      issues: write" \
+                "    uses: $uses" ;;
         scorecard)
             # No top-level env or defaults, and read-all at the top: the
             # Scorecard action rejects workflows that grant more.

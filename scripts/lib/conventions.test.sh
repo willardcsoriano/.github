@@ -206,7 +206,66 @@ check "gen scorecard: no dispatch" 0 "$(grep -c workflow_dispatch <<< "$sc" || t
 check "gen scorecard: no top-level env/defaults" 0 "$(grep -cE '^(env|defaults):' <<< "$sc" || true)"
 check "gen scorecard: job grants" 4 "$(grep -cE '^      (security-events: write|id-token: write|contents: read|actions: read)$' <<< "$sc")"
 check "gen stale: dispatch and schedule" 2 "$(conv_gen_workflow stale v1 main | grep -cE '^  (schedule|workflow_dispatch):$')"
+check "gen stale: no top-level grant" 1 "$(conv_gen_workflow stale v1 main | grep -c '^permissions: {}$')"
 check "gen unknown key fails" 1 "$(status conv_gen_workflow nope v1 main 2>/dev/null)"
+
+# --- permissions: a caller grants what the called workflow needs
+perm="$here/check_permissions.py"
+wfdir="$here/../../.github/workflows"
+check "perms: PyYAML is importable" 0 "$(qstatus python3 -c 'import yaml')"
+for key in "${CONV_WF_KEYS[@]}"; do
+    conv_gen_workflow "$key" v9.9.9 main > "$tmp/gen-$key.yml"
+    check "perms: generated $key covers ${CONV_WF_REUSABLE[$key]}" 0 "$(qstatus python3 "$perm" "$tmp/gen-$key.yml" "$wfdir/${CONV_WF_REUSABLE[$key]}")"
+done
+for pair in ci:make-ci issue-labeler:label-issues lint-pr-review:lint-review stale:stale-issues scorecard:scorecard-analysis; do
+    check "perms: own ${pair%%:*}.yml covers ${pair##*:}.yml" 0 "$(qstatus python3 "$perm" "$wfdir/${pair%%:*}.yml" "$wfdir/${pair##*:}.yml")"
+done
+# Inline fixtures: the old stale caller (issues only), and the old scorecard
+# shape (read-all in the called workflow, a caller granting four scopes).
+cat > "$tmp/stale-old.yml" <<'EOF'
+on: workflow_dispatch
+permissions:
+  issues: write
+jobs:
+  stale:
+    uses: willardcsoriano/.github/.github/workflows/stale-issues.yml@v1
+EOF
+check "perms: old stale caller is flagged" 1 "$(qstatus python3 "$perm" "$tmp/stale-old.yml" "$wfdir/stale-issues.yml")"
+check "perms: names the missing scope" "grants actions: none" "$(python3 "$perm" "$tmp/stale-old.yml" "$wfdir/stale-issues.yml" | grep -o 'grants actions: none' || true)"
+mkdir -p "$tmp/called-old" "$tmp/called-new"
+cat > "$tmp/called-old/scorecard-analysis.yml" <<'EOF'
+on: workflow_call
+permissions: read-all
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+      actions: read
+    steps:
+      - run: echo
+EOF
+sed '/^permissions: read-all$/d' "$tmp/called-old/scorecard-analysis.yml" > "$tmp/called-new/scorecard-analysis.yml"
+check "perms: old scorecard shape (workflow-level read-all) is flagged" 1 "$(qstatus python3 "$perm" "$tmp/gen-scorecard.yml" "$tmp/called-old/scorecard-analysis.yml")"
+check "perms: same file without it passes" 0 "$(qstatus python3 "$perm" "$tmp/gen-scorecard.yml" "$tmp/called-new/scorecard-analysis.yml")"
+printf 'permissions: write-all\njobs:\n  j:\n    runs-on: x\n' > "$tmp/wa.yml"
+printf 'jobs:\n  c:\n    permissions:\n      contents: read\n    uses: o/r/.github/workflows/wa.yml@v1\n' > "$tmp/wa-caller.yml"
+check "perms: write-all request vs a read grant" 1 "$(qstatus python3 "$perm" "$tmp/wa-caller.yml" "$tmp/wa.yml")"
+printf 'permissions: {}\njobs:\n  j:\n    runs-on: x\n' > "$tmp/none.yml"
+printf 'jobs:\n  c:\n    permissions: {}\n    uses: o/r/.github/workflows/none.yml@v1\n' > "$tmp/none-caller.yml"
+check "perms: empty request is always covered" 0 "$(qstatus python3 "$perm" "$tmp/none-caller.yml" "$tmp/none.yml")"
+check "perms: a caller that never calls it is an error" 1 "$(qstatus python3 "$perm" "$tmp/gen-lint.yml" "$wfdir/stale-issues.yml")"
+printf 'permissions: write-all\njobs:\n  c:\n    permissions: {}\n    uses: o/r/.github/workflows/lint-review.yml@v1\n' > "$tmp/ov.yml"
+check "perms: a job-level grant overrides the top level" 1 "$(qstatus python3 "$perm" "$tmp/ov.yml" "$wfdir/lint-review.yml")"
+printf 'permissions: write-all\njobs:\n  c:\n    uses: o/r/.github/workflows/lint-review.yml@v1\n' > "$tmp/wg.yml"
+check "perms: write-all covers anything" 0 "$(qstatus python3 "$perm" "$tmp/wg.yml" "$wfdir/lint-review.yml")"
+printf 'jobs:\n  c:\n    uses: o/r/.github/workflows/lint-review.yml@v1\n' > "$tmp/ng.yml"
+check "perms: no grant at all falls short" 1 "$(qstatus python3 "$perm" "$tmp/ng.yml" "$wfdir/lint-review.yml")"
+mkdir -p "$tmp/noyaml"
+printf 'raise ImportError("blocked")\n' > "$tmp/noyaml/yaml.py"
+check "perms: without PyYAML it fails loudly, never skips" 1 "$(qstatus env PYTHONPATH="$tmp/noyaml" python3 "$perm" "$tmp/gen-lint.yml" "$wfdir/lint-review.yml")"
 
 # --- dependabot, editorconfig, ADR template
 check "gen dependabot: actions only" "github-actions" "$(conv_gen_dependabot shell | sed -n 's/.*package-ecosystem: //p' | paste -sd' ' -)"
