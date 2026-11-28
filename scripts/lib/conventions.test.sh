@@ -179,10 +179,23 @@ check "detect: nothing" "" "$(printf 'README.md\n' | conv_detect "" | paste -sd'
 check "detect: python" "python python-tests" "$(printf 'pyproject.toml\ntests/test_x.py\n' | conv_detect "" | paste -sd' ' -)"
 check "detect: requirements-dev" "python" "$(printf 'requirements-dev.txt\nx.py\n' | conv_detect "" | paste -sd' ' -)"
 check "detect: nested pyproject is not root" "" "$(printf 'sub/pyproject.toml\n' | conv_detect "" | paste -sd' ' -)"
-check "detect: node scripts and playwright" "node node-lint node-test playwright" \
+check "detect: node scripts and playwright" "node pm-pnpm node-lint node-test playwright" \
     "$(printf 'package.json\n' | conv_detect '{"scripts":{"lint":"eslint .","test":"vitest"},"devDependencies":{"@playwright/test":"1"}}' | paste -sd' ' -)"
-check "detect: node, no scripts" "node" "$(printf 'package.json\n' | conv_detect '{"name":"x"}' | paste -sd' ' -)"
-check "detect: node, empty script" "node node-test" "$(printf 'package.json\n' | conv_detect '{"scripts":{"lint":"","test":"x"}}' | paste -sd' ' -)"
+check "detect: node, no scripts" "node pm-pnpm" "$(printf 'package.json\n' | conv_detect '{"name":"x"}' | paste -sd' ' -)"
+check "detect: node, empty script" "node pm-pnpm node-test" "$(printf 'package.json\n' | conv_detect '{"scripts":{"lint":"","test":"x"}}' | paste -sd' ' -)"
+
+pmof() { conv_detect "$2" <<< "$1" | grep '^pm-' || true; }
+check "detect pm: pnpm lockfile" pm-pnpm "$(pmof $'package.json\npnpm-lock.yaml' '{}')"
+check "detect pm: npm lockfile" pm-npm "$(pmof $'package.json\npackage-lock.json' '{}')"
+check "detect pm: yarn lockfile" pm-yarn "$(pmof $'package.json\nyarn.lock' '{}')"
+check "detect pm: nothing means pnpm" pm-pnpm "$(pmof package.json '{}')"
+check "detect pm: packageManager pnpm" pm-pnpm "$(pmof package.json '{"packageManager":"pnpm@10.1.0"}')"
+check "detect pm: packageManager npm" pm-npm "$(pmof package.json '{"packageManager":"npm@11.0.0"}')"
+check "detect pm: packageManager yarn" pm-yarn "$(pmof package.json '{"packageManager":"yarn@4.5.0+sha512.abc"}')"
+check "detect pm: packageManager beats a stray lockfile" pm-pnpm "$(pmof $'package.json\npackage-lock.json' '{"packageManager":"pnpm@10.1.0"}')"
+check "detect pm: unknown manager falls back to the lockfile" pm-npm "$(pmof $'package.json\npackage-lock.json' '{"packageManager":"bun@1.2.0"}')"
+check "detect pm: malformed package.json" pm-yarn "$(pmof $'package.json\nyarn.lock' '{not json')"
+check "detect pm: none without node" "" "$(pmof 'pnpm-lock.yaml' '{}')"
 
 # --- workflow callers: the rule recognises what the generator writes
 for key in "${CONV_WF_KEYS[@]}"; do
@@ -334,6 +347,18 @@ check "make node: no test script, unconfigured" 1 "$(grep -c 'configure me: put 
 check "make node: playwright e2e" 1 "$(grep -c 'corepack pnpm exec playwright test' <<< "$mk")"
 check "make node: e2e declared" 1 "$(status conv_make_declares_no_e2e <<< "$mk")"
 check "make node: UI with playwright passes ui" ok "$(conv_ui_verdict '{"dependencies":{"react":"19"}}' "$mk")"
+mkpm=$(conv_gen_makefile "" node pm-npm node-lint node-test playwright)
+check "make npm: npm ci" 1 "$(grep -c '^	npm ci$' <<< "$mkpm")"
+check "make npm: run lint and test" "npm run lint npm run test" "$(grep -oE 'npm run (lint|test)' <<< "$mkpm" | paste -sd' ' -)"
+check "make npm: npx playwright" "npx playwright install chromium npx playwright test" "$(grep -oE 'npx playwright [a-z]+( chromium)?' <<< "$mkpm" | paste -sd' ' -)"
+check "make npm: no pnpm anywhere" 0 "$(grep -c pnpm <<< "$mkpm" || true)"
+check "make npm: ready" 0 "$(status conv_make_ready <<< "$mkpm")"
+mkpm=$(conv_gen_makefile "" node pm-yarn node-lint node-test playwright)
+check "make yarn: lint, test, node_modules, e2e are stubs naming yarn" 4 "$(grep -c 'configure me:.*yarn' <<< "$mkpm")"
+check "make yarn: not ready" 1 "$(status conv_make_ready <<< "$mkpm")"
+check "make yarn: still the full contract" "" "$(conv_make_missing <<< "$mkpm")"
+mkpm=$(conv_gen_makefile "" shell node pm-yarn)
+check "make yarn+shell: shellcheck kept beside the yarn stub" 1 "$(grep -c 'xargs -0 -r shellcheck' <<< "$mkpm")"
 check "make node: recipes use tabs" 0 "$(grep -cE '^ +(corepack|@)' <<< "$mk" || true)"
 
 echo "$pass passed, $fail failed"

@@ -254,9 +254,12 @@ conv_issues_outside() {
 
 # conv_detect PACKAGE_JSON; stdin: the repo's tracked paths, one per line.
 # Prints the facts adopt builds from, one per line: shell, shell-tests,
-# python, python-tests, node, node-lint, node-test, playwright.
+# python, python-tests, node, node-lint, node-test, playwright, and for node
+# one package manager: pm-pnpm, pm-npm or pm-yarn. The manager is what
+# package.json's packageManager field names, else the lockfile present
+# (pnpm-lock.yaml, then yarn.lock, then package-lock.json), else pnpm.
 conv_detect() {
-    local files deps
+    local files deps pm
     files=$(cat)
     grep -Eq '\.(sh|bash)$' <<< "$files" && echo shell
     grep -Eq '(\.test\.sh$|^tests/.*\.sh$)' <<< "$files" && echo shell-tests
@@ -264,6 +267,14 @@ conv_detect() {
     grep -Eq '^tests/' <<< "$files" && grep -Eq '\.py$' <<< "$files" && echo python-tests
     if grep -qxF package.json <<< "$files"; then
         echo node
+        pm=$(jq -r '(.packageManager // "") | split("@")[0]' <<< "$1" 2>/dev/null) || pm=
+        case $pm in pnpm | npm | yarn) ;; *)
+            if grep -qxF pnpm-lock.yaml <<< "$files"; then pm=pnpm
+            elif grep -qxF yarn.lock <<< "$files"; then pm=yarn
+            elif grep -qxF package-lock.json <<< "$files"; then pm=npm
+            else pm=pnpm; fi ;;
+        esac
+        echo "pm-$pm"
         jq -e '(.scripts.lint // "") | length > 0' <<< "$1" >/dev/null 2>&1 && echo node-lint
         jq -e '(.scripts.test // "") | length > 0' <<< "$1" >/dev/null 2>&1 && echo node-test
         deps=$(conv_deps <<< "$1")
@@ -355,9 +366,14 @@ _conv_configure_me() {
 conv_gen_makefile() {
     local ruff=$1
     shift
-    local facts=" $* " lint=() test=() node=
+    local facts=" $* " lint=() test=() node='' run install exec
     _conv_fact() { [[ $facts == *" $1 "* ]]; }
     _conv_fact node && node=node_modules
+    # How this repo's package manager runs a script, installs, and runs a
+    # binary. Yarn's setup varies too much to guess (classic or berry, the
+    # offline cache), so its recipes are stubs that name it.
+    run="corepack pnpm run" install="corepack pnpm install" exec="corepack pnpm exec"
+    if _conv_fact pm-npm; then run="npm run" install="npm ci" exec="npx"; fi
     if _conv_fact shell; then
         lint+=("git ls-files -z --cached --others --exclude-standard -- '*.sh' '*.bash' | xargs -0 -r shellcheck")
         _conv_fact shell-tests && test+=("git ls-files -z --cached --others --exclude-standard -- '*.test.sh' 'tests/*.sh' | xargs -0 -r -n1 bash")
@@ -366,8 +382,13 @@ conv_gen_makefile() {
         lint+=("pipx run ruff==\$(RUFF_VERSION) check .")
         _conv_fact python-tests && test+=("python3 -m pytest")
     fi
-    _conv_fact node-lint && lint+=("corepack pnpm run lint")
-    _conv_fact node-test && test+=("corepack pnpm run test")
+    if _conv_fact pm-yarn; then
+        lint+=("@echo \"configure me: run this repo's yarn lint script here\" >&2; exit 1")
+        test+=("@echo \"configure me: run this repo's yarn test script here\" >&2; exit 1")
+    else
+        _conv_fact node-lint && lint+=("$run lint")
+        _conv_fact node-test && test+=("$run test")
+    fi
 
     echo "# The make contract: every repo exposes help, lint, test, e2e and ci,"
     echo "# and CI runs \`make ci\` through the shared make-ci.yml. A target that"
@@ -404,9 +425,11 @@ conv_gen_makefile() {
         _conv_configure_me test "Unit and integration tests" "put this repo's unit and integration tests in the test target"
     fi
     echo ""
-    if [[ $facts == *" playwright "* ]]; then
+    if [[ $facts == *" playwright "* ]] && ! _conv_fact pm-yarn; then
         echo "e2e: node_modules ## End-to-end tests (Playwright)"
-        printf '\t%s\n' "corepack pnpm exec playwright install chromium" "corepack pnpm exec playwright test"
+        printf '\t%s\n' "$exec playwright install chromium" "$exec playwright test"
+    elif [[ $facts == *" playwright "* ]]; then
+        _conv_configure_me e2e "End-to-end tests (Playwright)" "run Playwright through yarn in the e2e target"
     else
         echo "e2e: ## End-to-end tests (none declared)"
         printf '\t@echo "e2e: none declared (E2E := none in Makefile)"\n'
@@ -416,7 +439,11 @@ conv_gen_makefile() {
     if [ -n "$node" ]; then
         echo ""
         echo "node_modules: package.json"
-        printf '\t%s\n' "corepack pnpm install" "@touch node_modules"
+        if _conv_fact pm-yarn; then
+            printf '\t@echo "configure me: install dependencies with yarn here" >&2; exit 1\n'
+        else
+            printf '\t%s\n' "$install" "@touch node_modules"
+        fi
     fi
 }
 
