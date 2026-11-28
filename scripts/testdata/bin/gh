@@ -146,6 +146,7 @@ parse() {
             -B | --base) opt[base]=$2; shift 2 ;;
             -H | --head) opt[head]=$2; shift 2 ;;
             -s | --state) opt[state]=$2; shift 2 ;;
+            -S | --search) shift 2 ;;
             --json) shift 2 ;;
             -q | --jq) opt[jq]=$2; shift 2 ;;
             *) die "fake gh: unsupported argument $1" ;;
@@ -168,6 +169,15 @@ case "$1 ${2:-}" in
         jq -n --argjson n "$n" --arg t "${opt[title]}" --arg b "${opt[body]}" \
             '{number: $n, title: $t, body: $b, state: "OPEN"}' > "$st/issues/$name/$n.json"
         echo "https://github.com/${opt[repo]}/issues/$n" ;;
+    "issue list")
+        # The search text is ignored: every issue in the wanted state answers,
+        # and the caller filters, as it must against GitHub's fuzzy search.
+        shift 2; parse "$@"
+        name=$(repo_of "${opt[repo]}")
+        want=$(tr '[:lower:]' '[:upper:]' <<< "${opt[state]:-open}")
+        list=$({ cat "$st/issues/$name"/*.json 2>/dev/null || true; } | jq -s --arg s "$want" --arg r "${opt[repo]}" \
+            '[.[] | select(.state == $s) | {number, title, url: ("https://github.com/\($r)/issues/\(.number)")}]')
+        if [ -n "${opt[jq]:-}" ]; then jq -r "${opt[jq]}" <<< "$list"; else printf '%s\n' "$list"; fi ;;
     "pr create")
         shift 2; parse "$@"
         name=$(repo_of "${opt[repo]}")
@@ -185,7 +195,7 @@ case "$1 ${2:-}" in
         shift 2; parse "$@"
         name=$(repo_of "${opt[repo]}")
         want=$(tr '[:lower:]' '[:upper:]' <<< "${opt[state]:-open}")
-        list=$(cat "$st/prs/$name"/*.json 2>/dev/null | jq -s --arg s "$want" '[.[] | select(.state == $s)]')
+        list=$({ cat "$st/prs/$name"/*.json 2>/dev/null || true; } | jq -s --arg s "$want" '[.[] | select(.state == $s)]')
         if [ -n "${opt[jq]:-}" ]; then jq -r "${opt[jq]}" <<< "$list"; else printf '%s\n' "$list"; fi ;;
     *) die "fake gh: unsupported command: $*" ;;
 esac

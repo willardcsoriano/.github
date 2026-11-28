@@ -182,6 +182,40 @@ check "shell settled: no writes" "" "$(writes)"
 check "shell settled: nothing changed" "$before" "$(snapshot)"
 check "shell settled: says no-op" 1 "$(grep -c 'no-op      nothing to change' <<< "$out")"
 
+# The release now ships stale-issues.yml: a new gap, a fresh issue and PR,
+# on a fresh branch (1-adopt-conventions is still on the remote).
+echo '{}' > "$api/.github/contents/.github/workflows/stale-issues.yml.json"
+run fixture-shell
+check "shell stale: exit 0" 0 "$rc"
+check "shell stale: adds only stale.yml" ".github/workflows/stale.yml" "$(remote fixture-shell diff --name-only main 3-adopt-conventions)"
+check "shell stale: fresh issue, not the closed one" 1 "$(grep -c 'issue      https://github.com/willardcsoriano/fixture-shell/issues/3$' <<< "$out")"
+check "shell stale: fresh PR" 1 "$(grep -c 'pr         https://github.com/willardcsoriano/fixture-shell/pull/4$' <<< "$out")"
+check "shell stale: old branch kept, new one made" "refs/heads/1-adopt-conventions refs/heads/3-adopt-conventions refs/heads/main" \
+    "$(remote fixture-shell for-each-ref --format='%(refname)' | paste -sd' ' -)"
+check "shell stale: PR head" "3-adopt-conventions" "$(jq -r .headRefName "$FAKE_GH_STATE/prs/fixture-shell/4.json")"
+stale_caller=$(remote fixture-shell show 3-adopt-conventions:.github/workflows/stale.yml)
+check "shell stale: caller grants actions and issues at the job" "actions: write issues: write" "$(grep -oE '(actions|issues): write' <<< "$stale_caller" | paste -sd' ' -)"
+rm "$api/.github/contents/.github/workflows/stale-issues.yml.json"
+
+# ------------- a closed, unmerged PR: its open issue and branch are reused
+fixture fixture-reuse public "Invented" 'a.sh=#!/bin/sh'
+run fixture-reuse
+check "reuse: first run opens issue 1, PR 2" "1 2" "$(grep -oE '(issues/1|pull/2)$' <<< "$out" | tr -dc '0-9\n' | paste -sd' ' -)"
+jq '.state = "CLOSED"' "$FAKE_GH_STATE/prs/fixture-reuse/2.json" > "$tmp/pr" && mv "$tmp/pr" "$FAKE_GH_STATE/prs/fixture-reuse/2.json"
+run fixture-reuse
+check "reuse: exit 0" 0 "$rc"
+check "reuse: says the open issue is reused" 1 "$(grep -c 'issue      https://github.com/willardcsoriano/fixture-reuse/issues/1 (open already, reused)' <<< "$out")"
+check "reuse: no second issue" 1 "$(find "$FAKE_GH_STATE/issues/fixture-reuse" -name '*.json' | wc -l)"
+check "reuse: first free branch name" "refs/heads/1-adopt-conventions refs/heads/1-adopt-conventions-2 refs/heads/main" \
+    "$(remote fixture-reuse for-each-ref --format='%(refname)' | paste -sd' ' -)"
+check "reuse: PR from the -2 branch" "1-adopt-conventions-2" "$(jq -r .headRefName "$FAKE_GH_STATE/prs/fixture-reuse/3.json")"
+check "reuse: closes the reused issue" 1 "$(jq -r .body "$FAKE_GH_STATE/prs/fixture-reuse/3.json" | grep -c '^Closes #1$')"
+before=$(snapshot)
+run fixture-reuse
+check "reuse: the open -2 PR counts as pending" 1 "$(grep -c 'pending    PR #3 is still open' <<< "$out")"
+check "reuse: and nothing is written" "" "$(writes)"
+check "reuse: nothing changed" "$before" "$(snapshot)"
+
 # ------------------------------- private repo with conflicting files
 fixture fixture-conflict private "Invented repo for tests" \
     'pyproject.toml=[project]

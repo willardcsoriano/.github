@@ -268,8 +268,9 @@ adopt_repo() {
     # An adopt PR still open: don't open a second one.
     local pending=""
     if [ "${#adding[@]}" -gt 0 ]; then
+        # An adopt branch may carry a -2, -3 suffix (see open_pr).
         pending=$(gh pr list -R "$full" --state open --json number,headRefName \
-            --jq ".[] | select(.headRefName | endswith(\"-$BRANCH_SUFFIX\")) | \"PR #\\(.number)\"" | head -1)
+            --jq ".[] | select(.headRefName | test(\"-$BRANCH_SUFFIX(-[0-9]+)?\$\")) | \"PR #\\(.number)\"" | head -1)
         [ -z "$pending" ] || say pending "$pending is still open: merge or close it, then re-run"
     fi
 
@@ -313,12 +314,28 @@ open_pr() {
         echo
         echo "Repo settings the conventions call for (merge commits, Dependabot, and on public repos the ruleset and security features) are applied separately through the API and not listed here."
     } > "$body"
-    url=$(gh issue create -R "$full" --title "$ISSUE_TITLE" --body-file "$body") || { say failed "issue create"; return 1; }
+    # A re-run after a closed, unmerged PR picks the same open issue up again.
+    local listed
+    listed=$(gh issue list -R "$full" --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title,url) ||
+        { say failed "issue list"; return 1; }
+    url=$(jq -r --arg t "$ISSUE_TITLE" '[.[] | select(.title == $t)][0].url // empty' <<< "$listed") ||
+        { say failed "issue list: unreadable answer"; return 1; }
+    if [ -n "$url" ]; then
+        say issue "$url (open already, reused)"
+    else
+        url=$(gh issue create -R "$full" --title "$ISSUE_TITLE" --body-file "$body") || { say failed "issue create"; return 1; }
+        say issue "$url"
+    fi
     n=${url##*/}
-    [[ $n =~ ^[0-9]+$ ]] || { say failed "issue create returned '$url'"; return 1; }
-    say issue "$url"
+    [[ $n =~ ^[0-9]+$ ]] || { say failed "issue number from '$url'"; return 1; }
 
-    local head="$n-$BRANCH_SUFFIX"
+    # The first branch name the remote doesn't have yet: GitHub keeps a
+    # merged PR's branch, so a later adopt PR must not reuse it.
+    local head="$n-$BRANCH_SUFFIX" i=2
+    while git -C "$dir" ls-remote --exit-code --heads origin "refs/heads/$head" >/dev/null 2>&1; do
+        head="$n-$BRANCH_SUFFIX-$i"
+        i=$((i + 1))
+    done
     git -C "$dir" switch --quiet -c "$head"
     local -a groups=()
     [ "${#add_wf[@]}" -gt 0 ] && groups+=(add_wf)
