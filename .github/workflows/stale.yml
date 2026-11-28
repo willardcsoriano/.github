@@ -1,0 +1,18 @@
+name: Stale issues
+
+# This repo's own issues, swept by the shared workflow it publishes
+# (stale-issues.yml), from this very commit.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    permissions:
+      actions: write
+      issues: write
+    uses: ./.github/workflows/stale-issues.yml # zizmor: ignore[self-repository] -- `$/` isn't accepted by actionlint 1.7.12 yet; a job-level `./` call already runs at this commit

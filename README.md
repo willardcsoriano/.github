@@ -2,21 +2,57 @@
 
 ## Overview
 
-This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. Today it holds the release, lint-review and issue-labeling workflows, plus the issue forms and PR template every repo inherits. Repos pin an exact release tag (`@v1.1.0`), so a change here reaches a repo only when that repo moves its pin. Conventions themselves (issue → commits → PR → review, Conventional Commits, merge commits) are described in my global agent instructions; this repo holds what GitHub runs.
+This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling and stale-issue workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
 
 ## Table of Contents
 
 - [Overview](#overview)
 - [Reusable workflows](#reusable-workflows)
+  - [CI (`make-ci.yml`)](#ci-make-ciyml)
   - [Release (`release-please.yml`)](#release-release-pleaseyml)
   - [Lint review (`lint-review.yml`)](#lint-review-lint-reviewyml)
   - [Label issues (`label-issues.yml`)](#label-issues-label-issuesyml)
+  - [Stale issues (`stale-issues.yml`)](#stale-issues-stale-issuesyml)
 - [Defaults for every repo](#defaults-for-every-repo)
 - [This repo's own checks](#this-repos-own-checks)
 - [Auditing every repo](#auditing-every-repo)
 - [Versioning](#versioning)
 
 ## Reusable workflows
+
+### CI (`make-ci.yml`)
+
+It runs a repo's own `make ci` (or the `targets` named) on every PR and push, after setting up the runtimes the caller asks for (`node-version`, with pnpm when `package.json` names it; `python-version`). Before `make`, it runs the shared hygiene check, `.github/scripts/hygiene.sh`, which fails on leftover conflict markers and on files over 1 MiB. A file that must break either rule opts out in `.gitattributes`: `conflict-marker-size=32` for the first, `large-file-ok` for the second. With `playwright-report: true`, it uploads `playwright-report/` and `test-results/` as an artifact and keeps one PR comment linking them, since GitHub's API can't attach images to a comment. That is where UI evidence comes from: agents never take screenshots.
+
+The make contract behind it is [ADR-0001](docs/adr/0001-make-contract-ci.md). In short, every repo's Makefile has these targets, each with a `## description` that `make help` lists:
+
+- `make lint` runs the linters.
+- `make test` runs unit and integration tests: the pieces of the code tested alone and together.
+- `make e2e` runs end-to-end tests: the whole app driven the way a user drives it, with Playwright. Visual regression lives here: `toHaveScreenshot()` compares each page against a baseline image committed in the repo, and an intended UI change updates its baseline in the same PR, so the baseline diff is the approval record. A repo with no UI declares `E2E := none`.
+- `make ci` runs all three.
+
+Together they form the test pyramid: many fast unit tests at the bottom, fewer integration tests, and a few slow end-to-end tests at the top.
+
+A repo calls it from `.github/workflows/ci.yml`:
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write   # required, even without playwright-report
+jobs:
+  ci:
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.2.0
+    with:
+      node-version: "24"        # optional
+      python-version: "3.13"    # optional
+      playwright-report: true   # optional
+```
+
+The check reports as **`ci / make`** when the caller's job is named `ci`.
 
 ### Release (`release-please.yml`)
 
@@ -67,16 +103,31 @@ It labels each issue from its Conventional Commits title:
 
 The script and its table tests live only here, in `.github/scripts/`. The workflow fetches them at `scripts-ref`, which defaults to the release tag the workflow itself ships in, so callers keep no copy. The caller is in the file's header comment.
 
+### Stale issues (`stale-issues.yml`)
+
+Weekly, it labels issues with no activity for 90 days (`days-before-stale`) as `stale` and comments once, saying how to keep them open. It never closes an issue, since closing is a person's call, and never touches pull requests. Issues labeled `pinned`, `security`, `epic` or `incident` are exempt. The caller is in the file's header comment.
+
 ## Defaults for every repo
 
-`.github/ISSUE_TEMPLATE/` (bug, feature and incident forms) and `.github/pull_request_template.md` apply to any repo on this account that has none of its own.
+These apply to every repo on this account, public or private, that has no file of the same kind of its own:
+
+- `.github/ISSUE_TEMPLATE/`: the bug, feature, incident and epic forms. Each opens with a one-sentence problem statement. A repo with its own `ISSUE_TEMPLATE` folder gets none of these.
+- `.github/pull_request_template.md`: summary line, `Closes #N`, acceptance criteria, verification and screenshots from CI.
+- `.github/CONTRIBUTING.md`: the conventions, written for people.
+- `.github/SECURITY.md`: report vulnerabilities through GitHub's private vulnerability reporting.
+
+Labels the forms apply (`bug`, `enhancement`, `incident`, `epic`) must exist in each repo that uses them.
 
 ## This repo's own checks
 
 This repo uses its own shared workflows, run from the same commit (`uses: ./…`), so a change is exercised on its own PR before any tag moves:
 
-- **`lint-pr-review.yml`:** `lint-review.yml` with actionlint on, plus a `labeler-tests` job that runs `label-issue.test.sh`.
+- **`ci.yml`:** `make-ci.yml`, with the hygiene script from the same commit. This repo's `make ci` runs `make lint` (hygiene, shellcheck, actionlint, the last downloaded checksum-verified into `.tools/`), `make test` (the scripts' table and fixture tests) and `make e2e` (a Playwright fixture page under `tests/e2e/`, which exercises the e2e stage and the report comment). Run any of them locally the same way; `make help` lists them.
+- **`lint-pr-review.yml`:** `lint-review.yml` with actionlint on.
 - **`issue-labeler.yml`:** `label-issues.yml`, with the script taken from the triggering commit.
+- **`stale.yml`:** the stale-issue workflow.
+
+Its ruleset requires `lint / review` and `ci / make`.
 
 ## Auditing every repo
 
@@ -96,7 +147,7 @@ Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exact
 To release:
 
 1. Merge the change.
-2. Set `label-issues.yml`'s `scripts-ref` default to the new tag, through a PR.
+2. Through a PR, set the new tag as the `scripts-ref` default in `label-issues.yml` and `make-ci.yml`, and in every workflow's header caller comment. `grep -rn '@v[0-9]\|default: v[0-9]' .github` finds them all.
 3. Tag the merge commit, for example: `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`.
 4. Bump the pins in the repos that should get it.
 

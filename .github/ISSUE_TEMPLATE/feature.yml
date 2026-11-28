@@ -3,11 +3,18 @@ description: New capability or improvement
 title: "feat(<scope>): "
 labels: [enhancement]
 body:
-  - type: textarea
-    id: need
+  - type: input
+    id: problem-statement
     attributes:
-      label: Need
-      description: The problem this solves, and why now.
+      label: Problem statement
+      description: One sentence, the problem stated as the outcome wanted.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: The full problem, the evidence for it, and why now.
     validations:
       required: true
   - type: textarea
@@ -16,8 +23,14 @@ body:
       label: Approach
       description: Proposed design and the trade-offs considered.
   - type: textarea
+    id: options-rejected
+    attributes:
+      label: Options rejected
+      description: Alternatives considered, and why each lost.
+  - type: textarea
     id: done
     attributes:
       label: Done when
+      description: One criterion per line. Each should become an automated check.
     validations:
       required: true

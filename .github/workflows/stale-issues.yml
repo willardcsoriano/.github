@@ -1,0 +1,66 @@
+name: Stale issues (reusable)
+
+# Labels issues with no activity for days-before-stale days and comments
+# once, saying how to keep the issue open. It never closes anything: closing
+# is a human call. Pull requests are never marked. Any comment or update
+# removes the label and restarts the clock.
+# Deterministic: no LLM, no secrets beyond github.token.
+#
+# Caller (.github/workflows/stale.yml):
+#
+#   on:
+#     schedule:
+#       - cron: "17 6 * * 1"
+#     workflow_dispatch:
+#   permissions: {}
+#   jobs:
+#     stale:
+#       permissions:
+#         actions: write
+#         issues: write
+#       uses: willardcsoriano/.github/.github/workflows/stale-issues.yml@v1.2.0
+
+on:
+  workflow_call:
+    inputs:
+      days-before-stale:
+        description: Days without activity before an issue is labeled stale
+        type: number
+        default: 90
+      stale-label:
+        description: Label applied to stale issues
+        type: string
+        default: stale
+      exempt-labels:
+        description: Comma-separated labels whose issues are never marked stale
+        type: string
+        default: pinned,security,epic,incident
+
+permissions: {}
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    permissions:
+      # Label and comment on issues.
+      issues: write
+      # actions/stale keeps its progress between runs in an Actions cache
+      # entry (key "_state"). Cache entries are immutable, so it deletes the
+      # old entry before saving the new one, which needs actions: write.
+      # Without it the delete fails and the saved state never advances.
+      actions: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-issue-stale: ${{ inputs.days-before-stale }}
+          # Never close: a stale label is a prompt for a person, not a verdict.
+          days-before-close: -1
+          # Pull requests are out of scope.
+          days-before-pr-stale: -1
+          stale-issue-label: ${{ inputs.stale-label }}
+          exempt-issue-labels: ${{ inputs.exempt-labels }}
+          stale-issue-message: >-
+            This issue has had no activity for ${{ inputs.days-before-stale }}
+            days, so it has been labeled `${{ inputs.stale-label }}`. Nothing
+            will close it automatically. To keep it active, comment on it or
+            remove the label; if it is no longer needed, close it.

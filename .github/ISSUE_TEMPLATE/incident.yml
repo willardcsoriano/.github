@@ -3,6 +3,13 @@ description: Something broke in use; record it so the pattern is findable later
 title: "fix(<scope>): incident YYYY-MM-DD "
 labels: [incident]
 body:
+  - type: input
+    id: problem-statement
+    attributes:
+      label: Problem statement
+      description: One sentence, the problem stated as the outcome wanted.
+    validations:
+      required: true
   - type: textarea
     id: impact
     attributes:

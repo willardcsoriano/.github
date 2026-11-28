@@ -3,6 +3,13 @@ description: Something behaves wrongly or breaks
 title: "fix(<scope>): "
 labels: [bug]
 body:
+  - type: input
+    id: problem-statement
+    attributes:
+      label: Problem statement
+      description: One sentence, the problem stated as the outcome wanted.
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
