@@ -155,7 +155,7 @@ Their tests (`scripts/lib/conventions.test.sh` for the rules, `scripts/adopt-rep
 
 ## Versioning
 
-Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exactly (`uses: …/lint-review.yml@v1.1.0`) and move by editing the pin, which is a one-line, reviewable change in each repo. A tag never moves. `v1` is the first release and stays where it is; `v1.1.0` is the first under this rule.
+Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exactly (`uses: …/lint-review.yml@v1.2.0`) and move by editing the pin, which is a one-line, reviewable change in each repo. A tag never moves. `v1` is the first release and stays where it is; `v1.1.0` is the first under this rule.
 
 To release:
 
