@@ -118,10 +118,16 @@ jobs:
               report actionlint ".github/workflows/" "$("$RUNNER_TEMP/actionlint" -no-color 2>&1)"
             fi
             if [ -n "$ZIZMOR_VERSION" ]; then
-              # Exit 0 is clean; 11-14 mean findings, which the output shows.
-              # Any other status is zizmor failing, which must not read as clean.
-              OUT=$(pipx run "zizmor==$ZIZMOR_VERSION" --offline --format plain .github/workflows 2>&1) && OUT=""
-              report "zizmor $ZIZMOR_VERSION" ".github/workflows/" "$OUT"
+              # Exit 0 is clean and 11-14 mean findings. Anything else is zizmor
+              # (or pipx) failing, reported under its own heading so a broken
+              # run never reads as clean or as ordinary findings.
+              rc=0
+              OUT=$(pipx run "zizmor==$ZIZMOR_VERSION" --offline --format plain .github/workflows 2>&1) || rc=$?
+              case $rc in
+                0) report "zizmor $ZIZMOR_VERSION" ".github/workflows/" "" ;;
+                1[1-4]) report "zizmor $ZIZMOR_VERSION" ".github/workflows/" "$OUT" ;;
+                *) report "zizmor $ZIZMOR_VERSION FAILED (exit $rc), no audit ran" ".github/workflows/" "$OUT" ;;
+              esac
             fi
           } > review.md
 
