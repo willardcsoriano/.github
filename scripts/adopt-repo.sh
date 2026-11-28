@@ -85,7 +85,7 @@ adopt_repo() {
     if [ "$archived" = true ]; then say skip "archived"; return 0; fi
 
     local dir="$work/$name" gen="$work/$name.gen" failed=0
-    mkdir -p "$gen"
+    mkdir -p "$gen" || { say failed "mkdir $gen"; return 1; }
     gh repo clone "$full" "$dir" -- --quiet 2>/dev/null || { say error "clone failed"; return 1; }
     if ! git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null; then
         say skip "empty repo: nothing to build on"
@@ -129,7 +129,10 @@ adopt_repo() {
             conflicts+=("$path")
         fi
     }
-    put() { mkdir -p "$(dirname "$gen/$1")"; cat > "$gen/$1"; }
+    put() { mkdir -p "$(dirname "$gen/$1")" && cat > "$gen/$1"; }
+    # set -e does not reach into this function (it runs under ||), so every
+    # step that can fail says so itself.
+    gen_failed() { say failed "generate $1"; return 1; }
 
     local key path with
     for key in "${CONV_WF_KEYS[@]}"; do
@@ -149,25 +152,25 @@ adopt_repo() {
                 fact playwright && with+=("playwright-report=true")
                 ;;
         esac
-        conv_gen_workflow "$key" "$latest" "$branch" "${with[@]}" | put "$path"
+        conv_gen_workflow "$key" "$latest" "$branch" "${with[@]}" | put "$path" || { gen_failed "$path"; return 1; }
         plan_file add_wf "$path"
     done
 
     local dep=.github/dependabot.yml
     [ -e "$dir/.github/dependabot.yaml" ] && dep=.github/dependabot.yaml
-    conv_gen_dependabot "${facts[@]}" | put "$dep"
+    conv_gen_dependabot "${facts[@]}" | put "$dep" || { gen_failed "$dep"; return 1; }
     plan_file add_dependabot "$dep" conv_dependabot_ok
 
-    conv_gen_makefile "$ruff" "${facts[@]}" | put Makefile
+    conv_gen_makefile "$ruff" "${facts[@]}" | put Makefile || { gen_failed Makefile; return 1; }
     if [ -e "$dir/Makefile" ] && [ -n "$(conv_make_missing < "$dir/Makefile")" ]; then
         conflicts+=("Makefile (lacks: $(conv_make_missing < "$dir/Makefile" | paste -sd, -))")
     elif [ ! -e "$dir/Makefile" ]; then
         add_make+=(Makefile)
     fi
 
-    conv_gen_editorconfig | put .editorconfig
+    conv_gen_editorconfig | put .editorconfig || { gen_failed .editorconfig; return 1; }
     plan_file add_editor .editorconfig conv_editorconfig_ok
-    conv_gen_adr_template | put docs/adr/0000-template.md
+    conv_gen_adr_template | put docs/adr/0000-template.md || { gen_failed docs/adr/0000-template.md; return 1; }
     plan_file add_adr docs/adr/0000-template.md conv_adr_template_ok
 
     local -a adding=("${add_wf[@]}" "${add_dependabot[@]}" "${add_make[@]}" "${add_editor[@]}" "${add_adr[@]}")
@@ -336,7 +339,7 @@ open_pr() {
         head="$n-$BRANCH_SUFFIX-$i"
         i=$((i + 1))
     done
-    git -C "$dir" switch --quiet -c "$head"
+    git -C "$dir" switch --quiet -c "$head" || { say failed "git switch -c $head"; return 1; }
     local -a groups=()
     [ "${#add_wf[@]}" -gt 0 ] && groups+=(add_wf)
     [ "${#add_dependabot[@]}" -gt 0 ] && groups+=(add_dependabot)
@@ -361,9 +364,9 @@ open_pr() {
         trailer="Refs #$n"
         [ "$g" = "$last" ] && trailer="Closes #$n"
         for path in "${list[@]}"; do
-            mkdir -p "$(dirname "$dir/$path")"
-            cp "$gen/$path" "$dir/$path"
-            git -C "$dir" add -- "$path"
+            mkdir -p "$(dirname "$dir/$path")" || { say failed "mkdir for $path"; return 1; }
+            cp "$gen/$path" "$dir/$path" || { say failed "copy $path"; return 1; }
+            git -C "$dir" add -- "$path" || { say failed "git add $path"; return 1; }
         done
         unset -n list
         git -C "$dir" commit --quiet -m "$subject" -m "$why" -m "$trailer" || { say failed "commit: $subject"; return 1; }

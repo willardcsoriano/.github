@@ -353,6 +353,18 @@ check "codeql wf: says so" 1 "$(grep -c 'codeql     CodeQL workflow present; def
 check "codeql wf: default setup untouched" not-configured "$(jq -r .state "$api/fixture-codeql/code-scanning/default-setup.json")"
 check "codeql wf: no write to code-scanning" 0 "$(grep -c 'code-scanning/default-setup.*-X\|-X.*code-scanning' "$FAKE_GH_STATE/log" || true)"
 
+# ---- a step that fails stops the repo: no PR, exit 1 (set -e is inert here)
+# The repo ignores one file adopt wants to add, so `git add` of it fails
+# after the other files of its commit group were staged.
+fixture fixture-addfail public "Invented" 'a.sh=#!/bin/sh' '.gitignore=.github/workflows/issue-labeler.yml'
+run fixture-addfail
+check "addfail: exit 1" 1 "$rc"
+check "addfail: says which step" 1 "$(grep -c '^  failed     git add .github/workflows/issue-labeler.yml$' <<< "$out")"
+check "addfail: no PR created" 0 "$(find "$FAKE_GH_STATE/prs/fixture-addfail" -name '*.json' 2>/dev/null | wc -l)"
+check "addfail: no pr create call" 0 "$(grep -c 'pr create' "$FAKE_GH_STATE/log" || true)"
+check "addfail: nothing pushed" "refs/heads/main" "$(remote fixture-addfail for-each-ref --format='%(refname)')"
+check "addfail: settings are still applied" true "$(jq .allow_merge_commit "$api/fixture-addfail.json")"
+
 # ------------------- a setting GitHub refuses is reported, the rest applied
 fixture fixture-forbidden public "Invented" 'a.sh=#!/bin/sh'
 echo "403 Forbidden" > "$api/fixture-forbidden/code-scanning/default-setup.json.fail"
