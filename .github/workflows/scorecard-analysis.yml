@@ -31,7 +31,10 @@ name: Scorecard analysis (reusable)
 on:
   workflow_call:
 
-permissions: read-all
+# No workflow-level permissions: a called workflow may not ask for more than
+# its caller grants, and read-all would ask for scopes the caller withholds
+# (GitHub fails the run at startup). The job below asks for exactly what the
+# caller grants.
 
 jobs:
   analysis:
