@@ -33,7 +33,26 @@ The make contract behind it is [ADR-0001](docs/adr/0001-make-contract-ci.md). In
 
 Together they form the test pyramid: many fast unit tests at the bottom, fewer integration tests, and a few slow end-to-end tests at the top.
 
-The check reports as **`ci / make`** when the caller's job is named `ci`. The caller is in the file's header comment.
+A repo calls it from `.github/workflows/ci.yml`:
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write   # required, even without playwright-report
+jobs:
+  ci:
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.2.0
+    with:
+      node-version: "24"        # optional
+      python-version: "3.13"    # optional
+      playwright-report: true   # optional
+```
+
+The check reports as **`ci / make`** when the caller's job is named `ci`.
 
 ### Release (`release-please.yml`)
 

@@ -10,6 +10,10 @@ MAKEFLAGS += --no-builtin-rules
 # Pinned tools live in .tools/ (gitignored), downloaded checksum-verified.
 TOOLS := .tools
 ACTIONLINT_VERSION := 1.7.12
+# actionlint's release asset for this machine, e.g. linux_amd64, darwin_arm64.
+ACTIONLINT_OS := $(shell uname -s | tr A-Z a-z)
+ACTIONLINT_ARCH := $(subst x86_64,amd64,$(subst aarch64,arm64,$(shell uname -m)))
+SHA256 := $(if $(shell command -v sha256sum),sha256sum,shasum -a 256)
 ACTIONLINT := $(TOOLS)/actionlint-$(ACTIONLINT_VERSION)
 PNPM := corepack pnpm
 # CI runners need Playwright's system libraries installed (with sudo); a
@@ -43,10 +47,10 @@ clean: ## Remove downloaded tools and test output
 $(ACTIONLINT):
 	mkdir -p $(TOOLS)
 	base=https://github.com/rhysd/actionlint/releases/download/v$(ACTIONLINT_VERSION); \
-	tarball=actionlint_$(ACTIONLINT_VERSION)_linux_amd64.tar.gz; \
+	tarball=actionlint_$(ACTIONLINT_VERSION)_$(ACTIONLINT_OS)_$(ACTIONLINT_ARCH).tar.gz; \
 	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	curl -sSfL -o "$$tmp/$$tarball" "$$base/$$tarball"; \
 	curl -sSfL -o "$$tmp/sums.txt" "$$base/actionlint_$(ACTIONLINT_VERSION)_checksums.txt"; \
-	(cd "$$tmp" && grep " $$tarball\$$" sums.txt | sha256sum -c -); \
+	(cd "$$tmp" && grep " $$tarball\$$" sums.txt | $(SHA256) -c -); \
 	tar -xzf "$$tmp/$$tarball" -C "$$tmp" actionlint; \
 	mv "$$tmp/actionlint" $@

@@ -17,7 +17,7 @@ name: Make CI (reusable)
 #       branches: [main]
 #   permissions:
 #     contents: read
-#     pull-requests: write   # only for the report comment (not granted to fork PRs, which skip it)
+#     pull-requests: write   # required: GitHub refuses a called job more than its caller grants
 #   jobs:
 #     ci:
 #       uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.2.0
@@ -58,6 +58,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Only the report comment uses it, but GitHub checks a called job's
+      # permissions at startup, so every caller must grant it.
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
