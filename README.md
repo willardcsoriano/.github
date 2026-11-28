@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling and stale-issue workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
+This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling, stale-issue and Scorecard workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
 
 ## Table of Contents
 
@@ -13,6 +13,7 @@ This is the shared home for how my repos run on GitHub. GitHub treats a public r
   - [Lint review (`lint-review.yml`)](#lint-review-lint-reviewyml)
   - [Label issues (`label-issues.yml`)](#label-issues-label-issuesyml)
   - [Stale issues (`stale-issues.yml`)](#stale-issues-stale-issuesyml)
+  - [Scorecard (`scorecard-analysis.yml`)](#scorecard-scorecard-analysisyml)
 - [Defaults for every repo](#defaults-for-every-repo)
 - [This repo's own checks](#this-repos-own-checks)
 - [Auditing every repo](#auditing-every-repo)
@@ -89,6 +90,7 @@ What it runs:
 - **Always:** shellcheck on changed shell files. The `shell-paths` input takes one pathspec per line; the default is `*.sh` and `*.bash`. claude-config adds `.githooks/*`.
 - **With `ruff-version` set:** ruff, at that version, on changed Python.
 - **With `actionlint-version` set:** actionlint on all workflows, after a checksum-verified download. Its own shellcheck pass covers their `run:` steps.
+- **With `zizmor-version` set:** zizmor, offline, on all workflows: a security analyser for template injection, persisted credentials, unpinned actions and over-broad permissions.
 
 The check reports as **`lint / review`** when the caller's job is named `lint`. That is the name a ruleset must require. The caller is in the file's header comment.
 
@@ -107,6 +109,12 @@ The script and its table tests live only here, in `.github/scripts/`. The workfl
 
 Weekly, it labels issues with no activity for 90 days (`days-before-stale`) as `stale` and comments once, saying how to keep them open. It never closes an issue, since closing is a person's call, and never touches pull requests. Issues labeled `pinned`, `security`, `epic` or `incident` are exempt. The caller is in the file's header comment.
 
+### Scorecard (`scorecard-analysis.yml`)
+
+OpenSSF Scorecard, weekly and on each push to the default branch: a standing audit of branch protection, token permissions, pinned dependencies and the rest of a repo's supply-chain posture. Results go to code-scanning alerts and nothing gates a merge. It is for public repos only, since private ones need paid GitHub Advanced Security. Scorecard rejects results from a workflow that breaks its rules (no top-level `env`, no workflow-level write permissions, no `run:` steps), so the caller must stay exactly as shown in the file's header comment.
+
+What reviews what, across all of these, is in [docs/reviewers.md](docs/reviewers.md).
+
 ## Defaults for every repo
 
 These apply to every repo on this account, public or private, that has no file of the same kind of its own:
@@ -123,9 +131,9 @@ Labels the forms apply (`bug`, `enhancement`, `incident`, `epic`) must exist in 
 This repo uses its own shared workflows, run from the same commit (`uses: ./…`), so a change is exercised on its own PR before any tag moves:
 
 - **`ci.yml`:** `make-ci.yml`, with the hygiene script from the same commit. This repo's `make ci` runs `make lint` (hygiene, shellcheck, actionlint, the last downloaded checksum-verified into `.tools/`), `make test` (the scripts' table and fixture tests) and `make e2e` (a Playwright fixture page under `tests/e2e/`, which exercises the e2e stage and the report comment). Run any of them locally the same way; `make help` lists them.
-- **`lint-pr-review.yml`:** `lint-review.yml` with actionlint on.
+- **`lint-pr-review.yml`:** `lint-review.yml` with actionlint and zizmor on.
 - **`issue-labeler.yml`:** `label-issues.yml`, with the script taken from the triggering commit.
-- **`stale.yml`:** the stale-issue workflow.
+- **`stale.yml`** and **`scorecard.yml`:** the stale-issue and Scorecard workflows.
 
 Its ruleset requires `lint / review` and `ci / make`.
 
