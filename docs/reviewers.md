@@ -28,6 +28,8 @@ Every PR and every repo on this account is checked by free, deterministic review
 
 CodeQL does not analyse shell, which is most of these repos; shellcheck and the hygiene step cover it.
 
+Dependabot's alerts and security updates depend on GitHub's dependency graph, which cannot read a `pnpm-lock.yaml` written as two YAML documents: the default for pnpm 12 projects that pin a pnpm version, this repo's fixture included (GitHub docs, "Supported package managers", checked 2026-11-29). Version updates still work there, but vulnerable npm dependencies raise no alert. Fixing that for the account's pnpm repos is #12.
+
 ## When each last ran
 
 The last run of each workflow-based reviewer in one repo (`REPO` is a repo name):
