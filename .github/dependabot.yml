@@ -1,0 +1,12 @@
+# Keeps action SHA pins (and their `# vX.Y.Z` comments) and the Playwright
+# fixture's dependencies current. Free on public and private repos.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
