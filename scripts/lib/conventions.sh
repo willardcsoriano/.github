@@ -51,9 +51,13 @@ declare -A CONV_WF_CALLER=(
 # In adopt order; scorecard is for public repos only.
 CONV_WF_KEYS=(lint labeler ci stale scorecard)
 
-# Required status checks: "<caller job> / <reusable job>".
-CONV_CHECK_LINT="lint / review"
-CONV_CHECK_CI="ci / make"
+# Required status checks are "<caller job> / <reusable job>". The reusable
+# job's name is fixed by the shared workflow; the caller's is whatever the
+# repo calls its job (conv_caller_jobs), "lint" and "ci" in what adopt writes.
+CONV_JOB_LINT="review"
+CONV_JOB_CI="make"
+CONV_CHECK_LINT="lint / $CONV_JOB_LINT"
+CONV_CHECK_CI="ci / $CONV_JOB_CI"
 
 # Rule types the public default-branch ruleset must carry.
 CONV_RULE_TYPES=(deletion non_fast_forward pull_request required_status_checks)
@@ -72,11 +76,29 @@ conv_latest_tag() {
 # them calls the shared reusable workflow for KEY, at any ref. With "self"
 # (the shared repo auditing itself), a same-commit call (uses: ./) counts too.
 conv_calls() {
+    # Comments don't count: a reusable workflow's own header shows its caller.
+    grep -Eq "^[^#]*$(_conv_calls_re "$@")"
+}
+
+# The regex (ERE) for a `uses:` of KEY's reusable workflow; see conv_calls.
+_conv_calls_re() {
     local file=${CONV_WF_REUSABLE[$1]//./\\.}
     local re="uses:[[:space:]]*${CONV_SHARED//./\\.}/\\.github/workflows/$file@"
     [ "${2:-}" = self ] && re="($re|uses:[[:space:]]*\\./\\.github/workflows/$file([[:space:]]|$))"
-    # Comments don't count: a reusable workflow's own header shows its caller.
-    grep -Eq "^[^#]*$re"
+    printf '%s\n' "$re"
+}
+
+# conv_caller_jobs KEY [self]; stdin: workflow contents (any number of
+# files). Prints the id of each job under `jobs:` whose `uses:` calls KEY's
+# reusable workflow, one per line; nothing when none does. Assumes job keys
+# are indented two spaces and their `uses:` four; comments don't count.
+conv_caller_jobs() {
+    CONV_RE="^[^#]*$(_conv_calls_re "$@")" awk '
+        BEGIN { re = ENVIRON["CONV_RE"] }
+        /^jobs:/ { injobs = 1; job = ""; next }
+        /^[^ \t#]/ { injobs = 0 }
+        injobs && /^  [A-Za-z0-9_-]+:/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job); next }
+        injobs && job != "" && /^    uses:/ && $0 ~ re { print job }'
 }
 
 # conv_calls_verdict KEY [self]; stdin: workflow contents. Prints ok or MISSING.
@@ -178,6 +200,12 @@ conv_deps_verdict() {
     if ! conv_dependabot_ok <<< "$1"; then echo "MISSING(dependabot.yml)"
     elif [ "$2" != on ]; then echo "OFF(alerts)"
     else echo ok; fi
+}
+
+# stdin: workflow contents. Status 0 when one runs CodeQL itself
+# (github/codeql-action/analyze), i.e. advanced setup is in place.
+conv_has_codeql_workflow() {
+    grep -Eq '^[^#]*uses:[[:space:]]*github/codeql-action/analyze([/@[:space:]]|$)'
 }
 
 # conv_scan_verdict VISIBILITY CODEQL_STATE WORKFLOWS [self]. Private: n/a. Public:
@@ -515,24 +543,58 @@ conv_adr_template_ok() {
     grep -q '^Status:' <<< "$c"
 }
 
-# conv_ruleset_json CONTEXT..: the body for POST repos/O/R/rulesets.
+# conv_ruleset_json CONTEXT..: the body for POST repos/O/R/rulesets. With no
+# CONTEXT it has no required_status_checks rule at all: an empty one is
+# refused, and a check nothing reports would block every merge.
 conv_ruleset_json() {
     jq -n --args '{
         name: "protect main", target: "branch", enforcement: "active",
         conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
         bypass_actors: [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "pull_request"}],
-        rules: [
+        rules: ([
             {type: "deletion"},
             {type: "non_fast_forward"},
             {type: "pull_request", parameters: {
                 required_approving_review_count: 0, dismiss_stale_reviews_on_push: false,
                 require_code_owner_review: false, require_last_push_approval: false,
                 required_review_thread_resolution: false,
-                allowed_merge_methods: ["merge", "squash", "rebase"]}},
-            {type: "required_status_checks", parameters: {
+                allowed_merge_methods: ["merge", "squash", "rebase"]}}
+        ] + (if ($ARGS.positional | length) == 0 then [] else
+            [{type: "required_status_checks", parameters: {
                 strict_required_status_checks_policy: false,
-                required_status_checks: [$ARGS.positional[] | {context: .}]}}
-        ]}' "$@"
+                required_status_checks: [$ARGS.positional[] | {context: .}]}}]
+            end))}' "$@"
+}
+
+# conv_missing_checks CONTEXT..; stdin: a rules array (GET .../rules/branches/B).
+# Prints each CONTEXT no required_status_checks rule names, one per line.
+conv_missing_checks() {
+    local have c
+    have=$(jq -r '.[] | select(.type == "required_status_checks")
+        | .parameters.required_status_checks[]?.context' 2>/dev/null) || have=
+    for c in "$@"; do grep -qxF "$c" <<< "$have" || printf '%s\n' "$c"; done
+}
+
+# conv_ruleset_with_checks CONTEXT..; stdin: one ruleset as GET
+# repos/O/R/rulesets/ID returns it. Prints the body for the PUT that adds
+# each CONTEXT it doesn't require yet. Everything else is carried over as it
+# is: no rule is removed or loosened, and existing checks keep their fields.
+conv_ruleset_with_checks() {
+    jq --args '
+        ($ARGS.positional) as $want
+        | {name, target, enforcement, conditions, bypass_actors, rules}
+        | with_entries(select(.value != null))
+        | .rules |= (
+            if any(.[]; .type == "required_status_checks")
+            then map(if .type == "required_status_checks" then
+                    (.parameters.required_status_checks // []) as $have
+                    | .parameters.required_status_checks = $have + [
+                        $want[] | select(. as $c | $have | map(.context) | index($c) | not) | {context: .}]
+                else . end)
+            else . + [{type: "required_status_checks", parameters: {
+                strict_required_status_checks_policy: false,
+                required_status_checks: [$want[] | {context: .}]}}]
+            end)' "$@"
 }
 
 # ---------------------------------------------- fetchers (the only impure part)

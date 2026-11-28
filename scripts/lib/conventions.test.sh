@@ -59,6 +59,22 @@ check "calls: local lookalike, self" 1 "$(echo "    uses: ./.github/workflows/li
 check "calls: empty" 1 "$(status conv_calls ci < /dev/null)"
 check "calls_verdict" MISSING "$(conv_calls_verdict labeler < /dev/null)"
 
+# --- conv_caller_jobs: the job ids that call a shared workflow
+callers=$(printf '%s\n' "name: x" "on: push" "jobs:" "  lint:" "    uses: $S/lint-review.yml@v1.2.0" \
+    "  review:" "    # uses: $S/lint-review.yml@v1.2.0" "    uses: $S/label-issues.yml@v1.2.0" \
+    "  other:" "    runs-on: x" "    steps:" "      - uses: actions/checkout@v4")
+check "jobs: the calling job" lint "$(conv_caller_jobs lint <<< "$callers")"
+check "jobs: another key" review "$(conv_caller_jobs labeler <<< "$callers")"
+check "jobs: none" "" "$(conv_caller_jobs ci <<< "$callers")"
+check "jobs: nothing at all" "" "$(conv_caller_jobs ci < /dev/null)"
+check "jobs: a step's uses is not a job call" "" "$(printf '%s\n' jobs: "  build:" "    steps:" "      - uses: $S/lint-review.yml@v1" | conv_caller_jobs lint)"
+check "jobs: commented out" "" "$(printf '%s\n' jobs: "  lint:" "#   uses: $S/lint-review.yml@v1" | conv_caller_jobs lint)"
+check "jobs: outside jobs: is ignored" "" "$(printf '%s\n' "env:" "  X: uses: $S/lint-review.yml@v1" | conv_caller_jobs lint)"
+check "jobs: two files, two callers" "lint a-lint" "$(printf '%s\n' jobs: "  lint:" "    uses: $S/lint-review.yml@v1" "---" jobs: "  a-lint:" "    uses: $S/lint-review.yml@v2" | conv_caller_jobs lint | paste -sd' ' -)"
+check "jobs: self call" ci "$(printf '%s\n' jobs: "  ci:" "    uses: ./.github/workflows/make-ci.yml # zizmor" | conv_caller_jobs ci self)"
+check "jobs: local call is not shared without self" "" "$(printf '%s\n' jobs: "  ci:" "    uses: ./.github/workflows/make-ci.yml" | conv_caller_jobs ci)"
+check "jobs: generated callers" "lint labeler ci stale scorecard" "$(for k in "${CONV_WF_KEYS[@]}"; do conv_gen_workflow "$k" v1 main | conv_caller_jobs "$k" | sed "s/^label\$/labeler/;s/^ci\$/ci/" ; done | paste -sd' ' -)"
+
 # --- conv_pin_verdict
 check "pin: nothing shared" n/a "$(echo "uses: actions/checkout@v4" | conv_pin_verdict v1.1.0)"
 check "pin: all newest" ok "$(printf '%s\n' "uses: $S/lint-review.yml@v1.1.0" "uses: $S/label-issues.yml@v1.1.0" | conv_pin_verdict v1.1.0)"
@@ -150,7 +166,37 @@ check "ruleset: no linear history" 0 "$(jq '[.rules[] | select(.type == "require
 check "ruleset: merge methods" "merge,squash,rebase" "$(jq -r '.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods | join(",")' <<< "$rs")"
 check "ruleset: 0 approvals" 0 "$(jq '.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count' <<< "$rs")"
 check "ruleset: satisfies the rule" ok "$(jq .rules <<< "$rs" | conv_rules_verdict "lint / review" "ci / make")"
-check "ruleset: no checks" "[]" "$(conv_ruleset_json | jq -c '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks')"
+
+# --- a ruleset with no checks has no required_status_checks rule at all
+rs0=$(conv_ruleset_json)
+check "ruleset: no checks omits the rule" 0 "$(jq '[.rules[] | select(.type == "required_status_checks")] | length' <<< "$rs0")"
+check "ruleset: no checks keeps the other three" "deletion,non_fast_forward,pull_request" "$(jq -r '[.rules[].type] | join(",")' <<< "$rs0")"
+check "ruleset: one check" "lint / review" "$(conv_ruleset_json "lint / review" | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')"
+
+# --- conv_missing_checks, conv_ruleset_with_checks: add, never remove
+check "missing checks: all present" "" "$(conv_missing_checks "lint / review" <<< "$rules_full")"
+check "missing checks: some" "ci / make" "$(conv_missing_checks "lint / review" "ci / make" <<< "$rules_full")"
+check "missing checks: no rule at all" "lint / review" "$(conv_missing_checks "lint / review" <<< '[{"type":"deletion"}]')"
+check "missing checks: garbage" "a" "$(conv_missing_checks a <<< 'not json')"
+existing=$(jq '. + {id: 9, source: "x", _links: {}, created_at: "t"}' <<< "$rs0")
+withchk=$(conv_ruleset_with_checks "lint / review" "ci / make" <<< "$existing")
+check "with checks: adds the rule when absent" "lint / review,ci / make" "$(jq -r '.rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' <<< "$withchk")"
+check "with checks: read-only fields are dropped" "bypass_actors conditions enforcement name rules target" "$(jq -r 'keys | join(" ")' <<< "$withchk")"
+check "with checks: other rules unchanged" "$(jq -c '.rules' <<< "$rs0")" "$(jq -c '.rules[:3]' <<< "$withchk")"
+two=$(conv_ruleset_json "lint / review" "ext / x" | jq '.rules |= map(if .type == "required_status_checks" then .parameters.required_status_checks[1].integration_id = 15368 | .parameters.strict_required_status_checks_policy = true else . end)')
+upd=$(conv_ruleset_with_checks "lint / review" "ci / make" <<< "$two")
+check "with checks: union keeps existing, adds new once" "lint / review,ext / x,ci / make" "$(jq -r '.rules[] | select(.type == "required_status_checks") | [.parameters.required_status_checks[].context] | join(",")' <<< "$upd")"
+check "with checks: existing check keeps its fields" 15368 "$(jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[1].integration_id' <<< "$upd")"
+check "with checks: strict policy kept" true "$(jq '.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy' <<< "$upd")"
+check "with checks: bypass and conditions kept" "$(jq -c '[.bypass_actors, .conditions]' <<< "$two")" "$(jq -c '[.bypass_actors, .conditions]' <<< "$upd")"
+check "with checks: idempotent" "$(jq -cS . <<< "$upd")" "$(conv_ruleset_with_checks "lint / review" "ci / make" <<< "$upd" | jq -cS .)"
+
+# --- CodeQL advanced setup
+check "codeql wf: analyze step" 0 "$(echo '      - uses: github/codeql-action/analyze@abc # v3' | status conv_has_codeql_workflow)"
+check "codeql wf: init alone is not it" 1 "$(echo '      - uses: github/codeql-action/init@abc' | status conv_has_codeql_workflow)"
+check "codeql wf: commented" 1 "$(echo '#      - uses: github/codeql-action/analyze@abc' | status conv_has_codeql_workflow)"
+check "codeql wf: lookalike action" 1 "$(echo '      - uses: github/codeql-action/analyzer@abc' | status conv_has_codeql_workflow)"
+check "codeql wf: empty" 1 "$(status conv_has_codeql_workflow < /dev/null)"
 
 # --- conv_pick_project: exactly one open project with exactly that title
 p1='[{"id":"P1","number":1,"title":"Work","closed":false}]'
