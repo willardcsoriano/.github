@@ -56,10 +56,12 @@ for key in "${CONV_WF_KEYS[@]}"; do
     fi
 done
 
-# ruff's newest release, from PyPI. Refuses to guess: no version, no pin.
+# ruff's newest release, from its GitHub releases through your gh login: a
+# small answer, where PyPI's JSON for ruff is several MB and timed out in use.
+# Refuses to guess: no version, no pin.
 ruff_latest() {
     local v
-    v=$(curl -fsS --max-time 30 https://pypi.org/pypi/ruff/json | jq -r '.info.version') || return 1
+    v=$(gh api repos/astral-sh/ruff/releases/latest --jq .tag_name 2>/dev/null) || return 1
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
     printf '%s\n' "$v"
 }
@@ -107,7 +109,7 @@ adopt_repo() {
 
     local ruff=""
     if fact python; then
-        ruff=$(ruff_latest) || { say error "cannot resolve ruff's newest version from PyPI; not guessing one"; return 1; }
+        ruff=$(ruff_latest) || { say error "cannot resolve ruff's newest release; not guessing one"; return 1; }
     fi
 
     # --- files: groups in commit order, each a list of paths under $gen.

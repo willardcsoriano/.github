@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests for adopt-repo.sh against local fixtures: a fake gh and
-# curl first on PATH (testdata/bin; they log every call and answer from
+# first on PATH (testdata/bin; it logs every call and answers from
 # fixture files) and a local bare git repo per fixture as its "remote".
 # Each test checks the resulting state: what landed on the remote, which
 # files and fixture settings changed, and which gh calls were made. No
@@ -39,6 +39,10 @@ check() {
 # reusable workflow except stale-issues.yml.
 mkdir -p "$api/.github/contents/.github/workflows"
 echo '[{"name":"v1"},{"name":"v1.3.0"},{"name":"v1.4.0"},{"name":"v2-rc"}]' > "$api/.github/tags.json"
+# ruff's newest release, as GitHub answers it.
+ruff_release="$FAKE_GH_STATE/api/repos/astral-sh/ruff/releases/latest.json"
+mkdir -p "$(dirname "$ruff_release")"
+echo '{"tag_name":"0.14.2"}' > "$ruff_release"
 for wf in lint-review label-issues make-ci scorecard-analysis; do
     echo '{}' > "$api/.github/contents/.github/workflows/$wf.yml.json"
 done
@@ -112,7 +116,7 @@ check "shell: files added" ".editorconfig .github/dependabot.yml .github/workflo
 check "shell: stale skipped (not in the release)" 1 "$(grep -c 'unavailable .github/workflows/stale.yml: stale-issues.yml is not in willardcsoriano/.github v1.4.0 yet' <<< "$out")"
 check "shell: pinned to the newest tag" 4 "$(remote fixture-shell grep -h '@v1.4.0' "$br" -- .github/workflows | wc -l)"
 check "shell: no ruff without python" "" "$(remote fixture-shell show "$br:.github/workflows/lint-pr-review.yml" | grep ruff || true)"
-check "shell: no PyPI call without python" 0 "$(grep -c '^curl' "$FAKE_GH_STATE/log" || true)"
+check "shell: no ruff lookup without python" 0 "$(grep -c 'astral-sh/ruff' "$FAKE_GH_STATE/log" || true)"
 mf=$(remote fixture-shell show "$br:Makefile")
 check "shell: Makefile lints shell" 1 "$(grep -c 'xargs -0 -r shellcheck' <<< "$mf")"
 check "shell: Makefile runs tests/*.sh" 1 "$(grep -c "'tests/\*.sh' | xargs -0 -r -n1 bash" <<< "$mf")"
@@ -247,7 +251,7 @@ check "conflict: lint caller found by content, not added" 0 "$(remote fixture-co
 check "conflict: no scorecard on private" 0 "$(remote fixture-conflict ls-tree --name-only "$br" .github/workflows/ | grep -c scorecard || true)"
 check "conflict: dependabot covers pip" "github-actions pip" "$(remote fixture-conflict show "$br:.github/dependabot.yml" | sed -n 's/.*package-ecosystem: //p' | paste -sd' ' -)"
 check "conflict: issue lists the conflicts" 1 "$(jq -r .body "$FAKE_GH_STATE/issues/fixture-conflict/1.json" | grep -c '^- `.editorconfig`$')"
-check "conflict: resolved ruff from PyPI" 1 "$(grep -c '^curl .*https://pypi.org/pypi/ruff/json' "$FAKE_GH_STATE/log")"
+check "conflict: resolved ruff from its releases" 1 "$(grep -c 'repos/astral-sh/ruff/releases/latest' "$FAKE_GH_STATE/log")"
 check "conflict: private, no ruleset/CodeQL/secret calls" "" "$(grep -E 'rulesets|code-scanning|private-vulnerability|--input' "$FAKE_GH_STATE/log" || true)"
 check "conflict: private n/a said" 1 "$(grep -c 'n/a        ruleset, secret scanning, CodeQL' <<< "$out")"
 check "conflict: Dependabot still on for private" true "$(jq .enabled "$api/fixture-conflict/automated-security-fixes.json")"
@@ -375,11 +379,13 @@ check "forbidden: state unchanged" not-configured "$(jq -r .state "$api/fixture-
 check "forbidden: others still applied" true "$(jq .enabled "$api/fixture-forbidden/private-vulnerability-reporting.json")"
 check "forbidden: PR still opened" 1 "$(find "$FAKE_GH_STATE/prs/fixture-forbidden" -name "*.json" | wc -l)"
 
-# ----------------------------------- PyPI down: refuse to guess ruff's pin
+# ------------------- ruff's release unreadable: refuse to guess its pin
 fixture fixture-py public "Invented" 'requirements.txt=requests'
-FAKE_CURL_FAIL=1 run fixture-py
+mv "$ruff_release" "$ruff_release.off"
+run fixture-py
+mv "$ruff_release.off" "$ruff_release"
 check "py down: exit 1" 1 "$rc"
-check "py down: says it won't guess" 1 "$(grep -c "cannot resolve ruff's newest version from PyPI; not guessing one" <<< "$out")"
+check "py down: says it won't guess" 1 "$(grep -c "cannot resolve ruff's newest release; not guessing one" <<< "$out")"
 check "py down: no writes" "" "$(writes)"
 check "py down: no branch" "refs/heads/main" "$(remote fixture-py for-each-ref --format='%(refname)')"
 
