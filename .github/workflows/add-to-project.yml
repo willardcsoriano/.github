@@ -8,9 +8,13 @@ name: Add to project (reusable)
 # Needs a token the caller passes as `project-token`: Actions' own
 # GITHUB_TOKEN cannot write to a project owned by a user account. Use a
 # classic personal access token with the `project` scope (add `repo` only
-# if a calling repo is private), stored as a repo secret. When the secret is
+# if a calling repo is private), stored as a repo secret. That scope reaches
+# every project the account owns, not just this one, so give it an expiry. When the secret is
 # missing the job fails with a message saying so, rather than skipping:
 # a board that silently stops filling is the failure this exists to prevent.
+#
+# Not `transferred`: that event fires in the repo the issue leaves, so it
+# would add an issue that no longer belongs to the calling repo.
 #
 # Issues only. A pull_request run from a fork gets no secrets, and the
 # alternative, pull_request_target, runs with secrets on untrusted PRs.
@@ -20,7 +24,7 @@ name: Add to project (reusable)
 #
 #   on:
 #     issues:
-#       types: [opened, reopened, transferred]
+#       types: [opened, reopened]
 #   permissions: {}
 #   jobs:
 #     add:
@@ -53,9 +57,10 @@ jobs:
       - name: Require the project token
         env:
           HAS_TOKEN: ${{ secrets.project-token != '' }}
+          REPO: ${{ github.repository }}
         run: |
           if [ "$HAS_TOKEN" != true ]; then
-            echo "::error::Secret ADD_TO_PROJECT_TOKEN is not set in this repo, so the issue was not added to the project. Create a classic token with the project scope and run: gh secret set ADD_TO_PROJECT_TOKEN -R <owner>/<repo>"
+            echo "::error::The caller passed no project-token secret (usually ADD_TO_PROJECT_TOKEN), so this issue was not added to the project. Create a classic token with the project scope, then run: gh secret set ADD_TO_PROJECT_TOKEN -R $REPO"
             exit 1
           fi
       - uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
