@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling, add-to-project, stale-issue and Scorecard workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
+This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling, add-to-project, stale-issue and Scorecard workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.3.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
 
 ## Table of Contents
 
@@ -47,7 +47,7 @@ permissions:
   pull-requests: write   # required, even without playwright-report
 jobs:
   ci:
-    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.2.0
+    uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.3.0
     with:
       node-version: "24"        # optional
       python-version: "3.13"    # optional

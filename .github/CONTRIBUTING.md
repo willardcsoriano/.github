@@ -53,7 +53,7 @@ CI runs `make ci` through the shared `make-ci.yml` workflow, so run `make ci` lo
 
 ## Shared workflows
 
-Shared workflows live in this account's `.github` repo. A repo calls them by an exact, immutable release tag (`@v1.2.0`), never a branch or a moving tag, and moves to a newer one by editing the pin in a PR.
+Shared workflows live in this account's `.github` repo. A repo calls them by an exact, immutable release tag (`@v1.3.0`), never a branch or a moving tag, and moves to a newer one by editing the pin in a PR.
 
 ## Secrets
 

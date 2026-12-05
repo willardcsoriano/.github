@@ -20,7 +20,7 @@ name: Make CI (reusable)
 #     pull-requests: write   # required: GitHub refuses a called job more than its caller grants
 #   jobs:
 #     ci:
-#       uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.2.0
+#       uses: willardcsoriano/.github/.github/workflows/make-ci.yml@v1.3.0
 #       with:
 #         node-version: "24"        # optional; pnpm comes from package.json's packageManager
 #         python-version: "3.13"    # optional
@@ -51,7 +51,7 @@ on:
         description: Ref of willardcsoriano/.github to take the hygiene script from
         type: string
         # Set to the tag this file is released under (see README, Versioning).
-        default: v1.2.0
+        default: v1.3.0
 
 jobs:
   make:
