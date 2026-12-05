@@ -21,7 +21,7 @@ name: Scorecard analysis (reusable)
 #   permissions: read-all
 #   jobs:
 #     scorecard:
-#       uses: willardcsoriano/.github/.github/workflows/scorecard-analysis.yml@v1.2.0
+#       uses: willardcsoriano/.github/.github/workflows/scorecard-analysis.yml@v1.3.0
 #       permissions:
 #         contents: read
 #         actions: read
