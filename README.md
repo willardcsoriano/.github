@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling, stale-issue and Scorecard workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
+This is the shared home for how my repos run on GitHub. GitHub treats a public repo named `.github` specially: the issue forms and PR template here become the defaults for every repo on this account that has none of its own. The workflows here are reusable: another repo calls them in one line instead of keeping its own copy, so a fix made here reaches every repo. It holds the CI pipeline (`make-ci.yml`, which runs each repo's `make ci`), the release, lint-review, issue-labeling, add-to-project, stale-issue and Scorecard workflows, plus the issue forms, PR template, `CONTRIBUTING.md` and `SECURITY.md` every repo inherits. Repos pin an exact release tag (`@v1.2.0`), so a change here reaches a repo only when that repo moves its pin. The conventions themselves are written for people in [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md); this repo holds what GitHub runs.
 
 ## Table of Contents
 
@@ -12,6 +12,7 @@ This is the shared home for how my repos run on GitHub. GitHub treats a public r
   - [Release (`release-please.yml`)](#release-release-pleaseyml)
   - [Lint review (`lint-review.yml`)](#lint-review-lint-reviewyml)
   - [Label issues (`label-issues.yml`)](#label-issues-label-issuesyml)
+  - [Add to project (`add-to-project.yml`)](#add-to-project-add-to-projectyml)
   - [Stale issues (`stale-issues.yml`)](#stale-issues-stale-issuesyml)
   - [Scorecard (`scorecard-analysis.yml`)](#scorecard-scorecard-analysisyml)
 - [Defaults for every repo](#defaults-for-every-repo)
@@ -104,6 +105,10 @@ It labels each issue from its Conventional Commits title:
 - a title that doesn't parse → `needs-triage`.
 
 The script and its table tests live only here, in `.github/scripts/`. The workflow fetches them at `scripts-ref`, which defaults to the release tag the workflow itself ships in, so callers keep no copy. The caller is in the file's header comment.
+
+### Add to project (`add-to-project.yml`)
+
+It adds each new issue in the calling repo to a GitHub Project, so a board that spans several repos fills itself. GitHub's built-in auto-add rule watches one repo per rule, and the Free plan allows one rule per project; a caller in each repo has neither limit. Actions' own token can't write to a project owned by a user account, so the caller passes a classic personal access token with the `project` scope (plus `repo` for a private caller), stored as the repo secret `ADD_TO_PROJECT_TOKEN`. That scope reaches every project the account owns, so the token should expire. It skips `transferred` events, which fire in the repo an issue leaves. A missing secret fails the run with a message naming it rather than skipping, since a board that quietly stops filling is the failure this prevents. It handles issues only: a pull request from a fork gets no secrets, and running with secrets on untrusted PRs isn't worth it for a board. The caller is in the file's header comment.
 
 ### Stale issues (`stale-issues.yml`)
 
