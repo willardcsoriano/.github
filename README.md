@@ -95,6 +95,8 @@ What it runs:
 
 The check reports as **`lint / review`** when the caller's job is named `lint`. That is the name a ruleset must require. The caller is in the file's header comment.
 
+**Choosing the runner.** Both this workflow and `label-issues.yml` run on `ubuntu-latest` unless the caller passes `runs-on`, a JSON string, such as `'["self-hosted","claude-ci"]'`. A reusable workflow sets its own `runs-on`, so this input is the only way a caller can move the job. Only private repos should pass it: on a public repo anyone can open a PR or an issue, and so start jobs on a self-hosted runner. A runner without the hosted image's extras needs git, python3, jq, perl, curl and tar. The workflows install gh, shellcheck and uv (which replaces pipx for ruff and zizmor) when they are missing, each at a pinned version with its checksum verified. These installs are X64 only. On `ubuntu-latest` the tools are already there, so nothing is installed.
+
 ### Label issues (`label-issues.yml`)
 
 It labels each issue from its Conventional Commits title:
