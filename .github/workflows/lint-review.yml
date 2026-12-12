@@ -156,9 +156,10 @@ jobs:
           SH=$(changed "${shell_specs[@]}")
           PY=""
           if [ -n "$RUFF_VERSION" ]; then PY=$(changed '*.py'); fi
-          # pipx where the runner has it (ubuntu-latest), else uv. An array,
+          # pipx where the runner has it (ubuntu-latest), else uv, kept from
+          # reading uv config a PR could add. An array,
           # not a function, since xargs runs it too.
-          if command -v pipx >/dev/null; then pyrun=(pipx run); else pyrun=(uvx --quiet); fi
+          if command -v pipx >/dev/null; then pyrun=(pipx run); else pyrun=(uvx --quiet --no-config); fi
           fence=$(printf '\140\140\140')  # a markdown code fence
           # Test each linter's own output, never the assembled markdown.
           report() {  # title, files, output
