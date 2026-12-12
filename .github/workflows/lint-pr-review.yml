@@ -18,4 +18,9 @@ jobs:
     with:
       actionlint-version: "1.7.12"
       zizmor-version: "1.33.1"
+      scripts-ref: ${{ github.event.pull_request.head.sha }}
+      # A self-hosted label on purpose: this repo is public, so the guard in
+      # the called workflow must run the job on ubuntu-latest anyway. If the
+      # guard broke, this job would wait for a runner that does not exist.
+      runs-on: '["self-hosted","claude-ci"]'
 

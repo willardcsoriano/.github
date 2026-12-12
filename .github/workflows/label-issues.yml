@@ -8,11 +8,12 @@ name: Label issues (reusable)
 # keep no copy.
 # Deterministic: no LLM, no secrets.
 #
-# It runs on ubuntu-latest unless the caller names another runner in
-# runs-on, a JSON string: '["self-hosted","claude-ci"]' for a private repo's
-# own runner. A public repo keeps the default: anyone can open an issue
-# there, so anyone could start jobs on its runner. The script needs git, jq and gh;
-# gh is installed when the runner lacks it.
+# It runs on ubuntu-latest unless a private repo names another runner in
+# runs-on, a JSON string such as '["self-hosted","claude-ci"]'. A public
+# repo always gets ubuntu-latest, with a warning if it asked for more, since
+# anyone can open an issue there and so start a job. A runner without the
+# hosted image's extras needs git (for the checkout), curl and tar; the
+# labeler needs gh, which install-tools.sh installs when it is missing.
 #
 # Caller:
 #
@@ -37,7 +38,7 @@ on:
         # Set to the tag this file is released under (see README, Versioning).
         default: v1.3.0
       runs-on:
-        description: The job's runs-on, as JSON (a label string or an array of labels)
+        description: The job's runs-on, as JSON (a label string or an array of labels); ignored in a public repo
         type: string
         default: '"ubuntu-latest"'
 
@@ -47,7 +48,9 @@ jobs:
     if: >-
       github.event_name == 'issues' &&
       (github.event.action != 'edited' || github.event.changes.title.from != null)
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # Only a private repo may leave ubuntu-latest. A public repo's event, or
+    # one without a repository, falls back to it.
+    runs-on: ${{ github.event.repository.private && fromJSON(inputs.runs-on) || 'ubuntu-latest' }}
     permissions:
       contents: read
       issues: write
@@ -59,26 +62,12 @@ jobs:
           sparse-checkout: .github/scripts
           path: shared
           persist-credentials: false
+      - name: Warn that a public repo's runs-on was ignored
+        if: ${{ !github.event.repository.private && inputs.runs-on != '"ubuntu-latest"' }}
+        run: echo "::warning::runs-on is ignored in a public repo, which always runs on ubuntu-latest"
       # ubuntu-latest ships gh, so on it this installs nothing.
-      - name: Install gh if the runner lacks it (checksum verified)
-        env:
-          GH_VERSION: "2.107.0"
-        run: |
-          set -euo pipefail
-          command -v gh >/dev/null && exit 0
-          if [ "$RUNNER_ARCH" != X64 ]; then
-            echo "::error::gh is missing and is installed only for X64 runners, not $RUNNER_ARCH"
-            exit 1
-          fi
-          bin="$RUNNER_TEMP/bin"
-          mkdir -p "$bin"
-          base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"
-          tarball="gh_${GH_VERSION}_linux_amd64.tar.gz"
-          curl -sSfL -o "$RUNNER_TEMP/$tarball" "$base/$tarball"
-          curl -sSfL -o "$RUNNER_TEMP/gh-sums.txt" "$base/gh_${GH_VERSION}_checksums.txt"
-          (cd "$RUNNER_TEMP" && grep " $tarball\$" gh-sums.txt | sha256sum -c -)
-          tar -xzf "$RUNNER_TEMP/$tarball" -C "$bin" --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh"
-          echo "$bin" >> "$GITHUB_PATH"
+      - name: Install gh if the runner lacks it
+        run: bash shared/.github/scripts/install-tools.sh gh
       - name: Label from title
         env:
           GH_TOKEN: ${{ github.token }}
