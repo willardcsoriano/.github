@@ -51,7 +51,7 @@ setup; run gh nosuchtool
 { [ $rc -eq 2 ] && says "does not know 'nosuchtool'" && no_download; }
 verdict $? "an unknown tool is refused before any download"
 
-setup; present gh; present shellcheck; present uv; run gh shellcheck uv
+setup; present gh; present shellcheck; present uvx; run gh shellcheck uv
 { [ $rc -eq 0 ] && no_download && no_path && [ ! -e "$RUNNER_TEMP/bin" ]; }
 verdict $? "tools already present install nothing and leave PATH alone"
 
@@ -74,6 +74,10 @@ done
 
 setup; CURL_FAIL=1 run gh
 { [ $rc -ne 0 ] && no_bin && no_path; }; verdict $? "a failed download fails the step and installs nothing"
+
+setup; present uv; run uv
+{ [ $rc -eq 1 ] && grep -q astral-sh/uv "$CURL_LOG"; }
+verdict $? "uv without uvx counts as missing"
 
 setup; present gh; run gh uv
 { [ $rc -eq 1 ] && [ "$(grep -c . "$CURL_LOG")" -eq 1 ] && grep -q astral-sh/uv "$CURL_LOG"; }
