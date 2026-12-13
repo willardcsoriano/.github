@@ -28,7 +28,7 @@ name: Add to project (reusable)
 #   permissions: {}
 #   jobs:
 #     add:
-#       uses: willardcsoriano/.github/.github/workflows/add-to-project.yml@v1.3.0
+#       uses: willardcsoriano/.github/.github/workflows/add-to-project.yml@v1.4.0
 #       with:
 #         project-url: https://github.com/users/willardcsoriano/projects/2
 #       secrets:

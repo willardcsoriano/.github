@@ -25,7 +25,7 @@ name: Label issues (reusable)
 #     issues: write
 #   jobs:
 #     label:
-#       uses: willardcsoriano/.github/.github/workflows/label-issues.yml@v1.3.0
+#       uses: willardcsoriano/.github/.github/workflows/label-issues.yml@v1.4.0
 #       with:
 #         runs-on: '["self-hosted","claude-ci"]'  # optional, private repos only
 
@@ -36,7 +36,7 @@ on:
         description: Ref of willardcsoriano/.github to take the labeler script from
         type: string
         # Set to the tag this file is released under (see README, Versioning).
-        default: v1.3.0
+        default: v1.4.0
       runs-on:
         description: The job's runs-on, as JSON (a label string or an array of labels); ignored in a public repo
         type: string

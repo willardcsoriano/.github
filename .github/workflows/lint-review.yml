@@ -28,7 +28,7 @@ name: Lint review (reusable)
 #     pull-requests: write
 #   jobs:
 #     lint:
-#       uses: willardcsoriano/.github/.github/workflows/lint-review.yml@v1.3.0
+#       uses: willardcsoriano/.github/.github/workflows/lint-review.yml@v1.4.0
 #       with:
 #         ruff-version: "0.16.10"   # optional
 #         zizmor-version: "1.33.1"  # optional
@@ -65,7 +65,7 @@ on:
         description: Ref of willardcsoriano/.github to take install-tools.sh from
         type: string
         # Set to the tag this file is released under (see README, Versioning).
-        default: v1.3.0
+        default: v1.4.0
 
 jobs:
   review:
