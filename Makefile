@@ -33,6 +33,7 @@ lint: $(ACTIONLINT) ## Hygiene (conflict markers, file sizes), shellcheck, actio
 test: ## Table and fixture tests for the shared scripts (no network)
 	bash .github/scripts/label-issue.test.sh
 	bash .github/scripts/hygiene.test.sh
+	bash .github/scripts/install-tools.test.sh
 	bash scripts/lib/conventions.test.sh
 	bash scripts/adopt-repo.test.sh
 

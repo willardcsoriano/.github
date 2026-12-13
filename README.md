@@ -95,7 +95,7 @@ What it runs:
 
 The check reports as **`lint / review`** when the caller's job is named `lint`. That is the name a ruleset must require. The caller is in the file's header comment.
 
-**Choosing the runner.** Both this workflow and `label-issues.yml` run on `ubuntu-latest` unless the caller passes `runs-on`, a JSON string, such as `'["self-hosted","claude-ci"]'`. A reusable workflow sets its own `runs-on`, so this input is the only way a caller can move the job. Only private repos should pass it: on a public repo anyone can open a PR or an issue, and so start jobs on a self-hosted runner. A runner without the hosted image's extras needs git, python3, jq, perl, curl and tar. The workflows install gh, shellcheck and uv (which replaces pipx for ruff and zizmor) when they are missing, each at a pinned version with its checksum verified. These installs are X64 only. On `ubuntu-latest` the tools are already there, so nothing is installed.
+**Choosing the runner.** Both this workflow and `label-issues.yml` run on `ubuntu-latest` unless the caller passes `runs-on`, a JSON string such as `'["self-hosted","claude-ci"]'`. A reusable workflow sets its own `runs-on`, so this input is the only way a caller can move the job. It takes effect only in a private repo. In a public repo, anyone can open a PR or an issue and so start a job, so the job stays on `ubuntu-latest` and the run logs a warning that the input was ignored. This repo's own callers pass a self-hosted label to test that fallback. A runner without the hosted image's extras needs git, curl and tar, plus python3 for ruff or zizmor. [`.github/scripts/install-tools.sh`](.github/scripts/install-tools.sh), which both workflows fetch at `scripts-ref`, installs gh, shellcheck and uv (in place of pipx) when they are missing. Each is a pinned Linux X64 build, checked against a pinned digest, and any other platform fails rather than downloading. On `ubuntu-latest` the tools are already there, so nothing is installed.
 
 ### Label issues (`label-issues.yml`)
 
@@ -167,7 +167,7 @@ Releases are immutable tags: `v1.1.0`, `v1.2.0` and so on. Callers pin one exact
 To release:
 
 1. Merge the change.
-2. Through a PR, set the new tag as the `scripts-ref` default in `label-issues.yml` and `make-ci.yml`, and in every workflow's header caller comment. `grep -rn '@v[0-9]\|default: v[0-9]' .github` finds them all.
+2. Through a PR, set the new tag as the `scripts-ref` default in `label-issues.yml`, `lint-review.yml` and `make-ci.yml`, and in every workflow's header caller comment. `grep -rn '@v[0-9]\|default: v[0-9]' .github` finds them all.
 3. Tag the merge commit, for example: `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`.
 4. Bump the pins in the repos that should get it.
 
