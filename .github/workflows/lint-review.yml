@@ -11,7 +11,7 @@ name: Lint review (reusable)
 # unpinned actions), run offline.
 #
 # It runs on ubuntu-latest unless a private repo names another runner in
-# runs-on, a JSON string such as '["self-hosted","claude-ci"]'. A public
+# runs-on, a JSON string such as '["self-hosted","vm-ci"]'. A public
 # repo always gets ubuntu-latest, with a warning if it asked for more, since
 # anyone's PR there would run on that runner. A runner without the hosted
 # image's extras needs git, curl and tar, plus python3 for ruff or zizmor:
@@ -32,7 +32,7 @@ name: Lint review (reusable)
 #       with:
 #         ruff-version: "0.16.10"   # optional
 #         zizmor-version: "1.33.1"  # optional
-#         runs-on: '["self-hosted","claude-ci"]'  # optional, private repos only
+#         runs-on: '["self-hosted","vm-ci"]'  # optional, private repos only
 #
 # The check is reported as "lint / review" (caller job / this job).
 

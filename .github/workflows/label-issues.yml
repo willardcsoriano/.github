@@ -9,7 +9,7 @@ name: Label issues (reusable)
 # Deterministic: no LLM, no secrets.
 #
 # It runs on ubuntu-latest unless a private repo names another runner in
-# runs-on, a JSON string such as '["self-hosted","claude-ci"]'. A public
+# runs-on, a JSON string such as '["self-hosted","vm-ci"]'. A public
 # repo always gets ubuntu-latest, with a warning if it asked for more, since
 # anyone can open an issue there and so start a job. A runner without the
 # hosted image's extras needs git (for the checkout), curl and tar; the
@@ -27,7 +27,7 @@ name: Label issues (reusable)
 #     label:
 #       uses: willardcsoriano/.github/.github/workflows/label-issues.yml@v1.4.0
 #       with:
-#         runs-on: '["self-hosted","claude-ci"]'  # optional, private repos only
+#         runs-on: '["self-hosted","vm-ci"]'  # optional, private repos only
 
 on:
   workflow_call:
