@@ -19,4 +19,4 @@ jobs:
       # A self-hosted label on purpose: this repo is public, so the guard in
       # the called workflow must run the job on ubuntu-latest anyway. If the
       # guard broke, this job would wait for a runner that does not exist.
-      runs-on: '["self-hosted","claude-ci"]'
+      runs-on: '["self-hosted","vm-ci"]'
